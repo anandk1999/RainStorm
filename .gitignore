@@ -1,0 +1,12 @@
+hydfs_storage/
+local_test.sh
+**/**/.DS_Store
+mp4-node
+node.log
+test_cluster/
+test_single/
+examples/
+MP4.CS425.FA25.pdf
+test_block.txt
+test_job.json
+business/

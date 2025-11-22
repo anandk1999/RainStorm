@@ -1,0 +1,176 @@
+package rainstorm
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+)
+
+// OperatorFunc represents a stream processing operator function
+// input: the incoming tuple (nil for source operators)
+// emit: function to emit output tuples to downstream operators
+type OperatorFunc func(input *Tuple, emit func(*Tuple), config map[string]string)
+
+// OperatorRegistry maps operator names to their implementations
+var OperatorRegistry = map[string]OperatorFunc{
+	"word_source":  WordSourceOperator,
+	"word_count":   WordCountOperator,
+	"write_output": WriteOutputOperator,
+}
+
+// WordSourceOperator reads lines from a HyDFS file and emits them as tuples
+func WordSourceOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
+	inputFile := config["input_file"]
+	if inputFile == "" {
+		log.Printf("[Operator] word_source: missing input_file config")
+		return
+	}
+
+	// Read from HyDFS via HTTP GET
+	resp, err := http.Get(fmt.Sprintf("http://localhost:18080/get?hydfsfile=%s", inputFile))
+	if err != nil {
+		log.Printf("[Operator] word_source: failed to read %s: %v", inputFile, err)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("[Operator] word_source: HTTP error %d for %s", resp.StatusCode, inputFile)
+		return
+	}
+
+	// Read line by line and emit tuples
+	scanner := bufio.NewScanner(resp.Body)
+	lineNum := 0
+	for scanner.Scan() {
+		line := scanner.Text()
+		lineNum++
+
+		tuple := &Tuple{
+			ID:    fmt.Sprintf("line-%d", lineNum),
+			Key:   fmt.Sprintf("%d", lineNum),
+			Value: line,
+		}
+
+		log.Printf("[Operator] word_source: emitting tuple %s: %s", tuple.ID, tuple.Value)
+		emit(tuple)
+	}
+
+	if err := scanner.Err(); err != nil {
+		log.Printf("[Operator] word_source: scanner error: %v", err)
+	}
+
+	log.Printf("[Operator] word_source: completed, emitted %d lines", lineNum)
+}
+
+// WordCountOperator counts word occurrences and emits aggregated counts
+func WordCountOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
+	if input == nil {
+		return
+	}
+
+	// Split line into words and count
+	words := strings.Fields(input.Value)
+
+	for _, word := range words {
+		// Normalize word (lowercase, remove punctuation)
+		word = strings.ToLower(strings.Trim(word, ".,!?;:\"'"))
+		if word == "" {
+			continue
+		}
+
+		// Emit a count tuple for this word
+		tuple := &Tuple{
+			ID:    fmt.Sprintf("count-%s-%s", input.ID, word),
+			Key:   word,
+			Value: "1", // Count of 1 for this occurrence
+		}
+
+		emit(tuple)
+	}
+}
+
+// WriteOutputOperator writes tuples to a HyDFS file
+// Uses a mutex to ensure thread-safe access to the word count state
+var (
+	wordCountState = make(map[string]int)
+	wordCountMu    sync.Mutex
+)
+
+func WriteOutputOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
+	if input == nil {
+		return
+	}
+
+	outputFile := config["output_file"]
+	if outputFile == "" {
+		log.Printf("[Operator] write_output: missing output_file config")
+		return
+	}
+
+	// Aggregate counts in memory
+	wordCountMu.Lock()
+	word := input.Key
+	wordCountState[word]++
+	currentCount := wordCountState[word]
+	wordCountMu.Unlock()
+
+	log.Printf("[Operator] write_output: %s -> %d", word, currentCount)
+
+	// For now, we'll aggregate in memory and write periodically
+	// In a production system, you'd implement windowing/batching
+	// For this demo, we'll write the final state when the task completes
+}
+
+// FlushWordCounts writes the aggregated word counts to HyDFS
+func FlushWordCounts(outputFile string) error {
+	wordCountMu.Lock()
+	defer wordCountMu.Unlock()
+
+	if len(wordCountState) == 0 {
+		log.Printf("[Operator] write_output: no data to flush")
+		return nil
+	}
+
+	// Format output
+	var output bytes.Buffer
+	for word, count := range wordCountState {
+		output.WriteString(fmt.Sprintf("%s\t%d\n", word, count))
+	}
+
+	// Write to HyDFS via multipart form
+	// For append, we use the /append endpoint
+	resp, err := http.Post(
+		fmt.Sprintf("http://localhost:18080/create?hydfsfile=%s", outputFile),
+		"application/octet-stream",
+		bytes.NewReader(output.Bytes()),
+	)
+
+	if err != nil {
+		return fmt.Errorf("failed to write output: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("HTTP error %d: %s", resp.StatusCode, string(bodyBytes))
+	}
+
+	log.Printf("[Operator] write_output: flushed %d words to %s", len(wordCountState), outputFile)
+
+	// Clear state after flushing
+	wordCountState = make(map[string]int)
+
+	return nil
+}
+
+// GetOperator returns the operator function for a given name
+func GetOperator(name string) (OperatorFunc, bool) {
+	op, exists := OperatorRegistry[name]
+	return op, exists
+}
