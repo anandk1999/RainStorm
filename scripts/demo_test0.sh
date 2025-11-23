@@ -24,7 +24,7 @@ echo "✓ Dataset uploaded"
 echo "[2] Creating Identity job (3 identity tasks)..."
 # Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
 START_TIME=$(date +%s)
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node rainstorm 1 3 identity $DATASET $OUTPUT 1 0 $INPUT_RATE 5 10"
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 1 3 identity $DATASET $OUTPUT 1 0 $INPUT_RATE 5 10"
 echo "✓ Job started"
 
 # Wait for completion (3001 lines at 100 tuples/sec = ~30 seconds)

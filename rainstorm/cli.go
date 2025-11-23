@@ -198,20 +198,23 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 		}
 	}
 
-	// Create sink task (simple_sink for direct output, not word counting)
+	// Create sink tasks (simple_sink for direct output)
 	sinkInputStream := fmt.Sprintf("op-stage%d", cli.Nstages)
 
-	sinkTask := Task{
-		ID:           "task-sink",
-		OperatorID:   "op-sink",
-		Type:         OpSink,
-		Executable:   "simple_sink",
-		InputStreams: []string{sinkInputStream},
-		Config: map[string]string{
-			"output_file": cli.HyDFSDestFilename,
-		},
+	// Create multiple sink tasks to parallelize writes
+	for taskIdx := 0; taskIdx < cli.NtasksPerStage; taskIdx++ {
+		sinkTask := Task{
+			ID:           fmt.Sprintf("task-sink-%d", taskIdx+1),
+			OperatorID:   "op-sink",
+			Type:         OpSink,
+			Executable:   "simple_sink",
+			InputStreams: []string{sinkInputStream},
+			Config: map[string]string{
+				"output_file": cli.HyDFSDestFilename,
+			},
+		}
+		job.Tasks = append(job.Tasks, sinkTask)
 	}
-	job.Tasks = append(job.Tasks, sinkTask)
 
 	return job, nil
 }

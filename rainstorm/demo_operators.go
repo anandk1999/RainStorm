@@ -340,6 +340,16 @@ func TransformFieldsOperator(input *Tuple, emit func(*Tuple), config map[string]
 	emit(tuple)
 }
 
+// Global HTTP client for sink operator to reuse connections
+var sinkClient = &http.Client{
+	Timeout: 10 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 100,
+		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
 // SimpleSinkOperator writes tuples directly to HyDFS without aggregation
 // This is used for identity and other tests where we want raw tuple output
 func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
@@ -404,8 +414,7 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := sinkClient.Do(req)
 
 	// If append failed or returned 404 (Not Found), try create
 	shouldTryCreate := false
@@ -428,7 +437,7 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 		createEndpoint := fmt.Sprintf("http://localhost:%s/create", controlPort)
 		req2, _ := http.NewRequest("POST", createEndpoint, bytes.NewReader(bodyBytes))
 		req2.Header.Set("Content-Type", writer.FormDataContentType())
-		resp2, err2 := client.Do(req2)
+		resp2, err2 := sinkClient.Do(req2)
 		if err2 != nil {
 			log.Printf("[Operator] simple_sink: create also failed: %v", err2)
 			return
