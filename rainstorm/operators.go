@@ -160,12 +160,44 @@ func FlushWordCounts(outputFile string) error {
 	}
 
 	// Write to HyDFS via multipart form
-	// For append, we use the /append endpoint
+	// Robust logic: Try Append -> If fails, Try Create -> If fails, Retry Append
+
+	// 1. Try Append
 	resp, err := http.Post(
 		fmt.Sprintf("http://localhost:18080/append?hydfsfile=%s", outputFile),
 		"application/octet-stream",
 		bytes.NewReader(output.Bytes()),
 	)
+
+	// If append failed (likely file doesn't exist), try Create
+	if err != nil || resp.StatusCode != http.StatusOK {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		log.Printf("[Operator] write_output: append failed, trying create for %s", outputFile)
+
+		// 2. Try Create
+		resp, err = http.Post(
+			fmt.Sprintf("http://localhost:18080/create?hydfsfile=%s", outputFile),
+			"application/octet-stream",
+			bytes.NewReader(output.Bytes()),
+		)
+
+		// If create failed (maybe race condition, someone else created it), retry Append
+		if err != nil || resp.StatusCode != http.StatusOK {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			log.Printf("[Operator] write_output: create failed, retrying append for %s", outputFile)
+
+			// 3. Retry Append
+			resp, err = http.Post(
+				fmt.Sprintf("http://localhost:18080/append?hydfsfile=%s", outputFile),
+				"application/octet-stream",
+				bytes.NewReader(output.Bytes()),
+			)
+		}
+	}
 
 	if err != nil {
 		return fmt.Errorf("failed to write output: %v", err)

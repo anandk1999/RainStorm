@@ -24,23 +24,31 @@ echo "Starting introducer on $INTRODUCER..."
 ssh $SSH_OPTS -T saik2@$INTRODUCER bash << 'ENDSSH' &
     cd mp4-g02
     pkill -f mp4-node || true
-    nohup ./mp4-node -port 8080 -is-introducer -foreground > node.log 2>&1 &
+    nohup ./mp4-node -port 8080 -control-port 18080 -is-introducer -foreground > node.log 2>&1 &
     echo "Introducer started"
 ENDSSH
 
 sleep 5
 
 # Start other nodes
-for vm in $VMS; do
-    if [ "$vm" == "$INTRODUCER" ]; then
+for i in {2..10}; do
+    # Get the i-th line from hosts.txt (1-indexed)
+    vm=$(sed -n "${i}p" hosts.txt)
+    
+    if [ -z "$vm" ]; then
+        echo "Error: Could not find host for index $i"
         continue
     fi
     
-    echo "Starting node on $vm..."
+    # Calculate port: 8080 + (i-1)
+    # VM1=8080, VM2=8081, ..., VM10=8089
+    port=$((8080 + i - 1))
+    
+    echo "Starting node on $vm (port $port)..."
     ssh $SSH_OPTS -T saik2@$vm bash << ENDSSH &
         cd mp4-g02
         pkill -f mp4-node || true
-        nohup ./mp4-node -port 8080 -introducer $INTRODUCER:8080 -foreground > node.log 2>&1 &
+        nohup ./mp4-node -port $port -control-port 18080 -introducer $INTRODUCER:8080 -foreground > node.log 2>&1 &
         echo "Node started on \$(hostname)"
 ENDSSH
 done
