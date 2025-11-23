@@ -23,6 +23,7 @@ echo "VMs: $VMS"
 echo "Starting introducer on $INTRODUCER..."
 ssh $SSH_OPTS -T saik2@$INTRODUCER bash << 'ENDSSH' &
     cd mp4-g02
+    go build -o mp4-node .
     pkill -f mp4-node || true
     nohup ./mp4-node -port 8080 -control-port 18080 -is-introducer -foreground > node.log 2>&1 &
     echo "Introducer started"
@@ -47,6 +48,7 @@ for i in {2..10}; do
     echo "Starting node on $vm (port $port)..."
     ssh $SSH_OPTS -T saik2@$vm bash << ENDSSH &
         cd mp4-g02
+        go build -o mp4-node .
         pkill -f mp4-node || true
         nohup ./mp4-node -port $port -control-port 18080 -introducer $INTRODUCER:8080 -foreground > node.log 2>&1 &
         echo "Node started on \$(hostname)"

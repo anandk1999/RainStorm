@@ -84,8 +84,9 @@ echo "Submitting WordCount job..."
 ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd submit_job rainstorm_job.json localhost:18080"
 
 # Wait for processing
-echo "Waiting 15 seconds for job to complete..."
-sleep 15
+# Wait for processing
+echo "Waiting 2 seconds for job to complete..."
+sleep 2
 
 # Check for output
 echo "Checking for output file..."
