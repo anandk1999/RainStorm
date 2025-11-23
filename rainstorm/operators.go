@@ -34,7 +34,11 @@ func WordSourceOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 	}
 
 	// Read from HyDFS via HTTP GET
-	resp, err := http.Get(fmt.Sprintf("http://localhost:18080/get?hydfsfile=%s", inputFile))
+	port := config["control_port"]
+	if port == "" {
+		port = "18080" // Default
+	}
+	resp, err := http.Get(fmt.Sprintf("http://localhost:%s/get?hydfsfile=%s", port, inputFile))
 	if err != nil {
 		log.Printf("[Operator] word_source: failed to read %s: %v", inputFile, err)
 		return
@@ -100,11 +104,12 @@ func WordCountOperator(input *Tuple, emit func(*Tuple), config map[string]string
 // WriteOutputOperator writes tuples to a HyDFS file
 // Uses a mutex to ensure thread-safe access to the word count state
 var (
-	wordCountState  = make(map[string]int)
-	wordCountMu     sync.Mutex
-	flushTimer      *time.Timer
-	flushTimerMu    sync.Mutex
-	flushOutputFile string
+	wordCountState   = make(map[string]int)
+	wordCountMu      sync.Mutex
+	flushTimer       *time.Timer
+	flushTimerMu     sync.Mutex
+	flushOutputFile  string
+	flushControlPort string = "18080"
 )
 
 func WriteOutputOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
@@ -116,6 +121,11 @@ func WriteOutputOperator(input *Tuple, emit func(*Tuple), config map[string]stri
 	if outputFile == "" {
 		log.Printf("[Operator] write_output: missing output_file config")
 		return
+	}
+
+	port := config["control_port"]
+	if port != "" {
+		flushControlPort = port
 	}
 
 	// Store output file for flush
@@ -191,7 +201,7 @@ func FlushWordCounts(outputFile string) error {
 	// Robust logic: Try Append -> If fails, Try Create -> If fails, Retry Append
 
 	// 1. Try Append
-	resp, err := sendRequest(fmt.Sprintf("http://localhost:18080/append?hydfsfile=%s", outputFile))
+	resp, err := sendRequest(fmt.Sprintf("http://localhost:%s/append?hydfsfile=%s", flushControlPort, outputFile))
 
 	// If append failed (likely file doesn't exist), try Create
 	if err != nil || resp.StatusCode != http.StatusOK {
@@ -201,7 +211,7 @@ func FlushWordCounts(outputFile string) error {
 		log.Printf("[Operator] write_output: append failed, trying create for %s", outputFile)
 
 		// 2. Try Create
-		resp, err = sendRequest(fmt.Sprintf("http://localhost:18080/create?hydfsfile=%s", outputFile))
+		resp, err = sendRequest(fmt.Sprintf("http://localhost:%s/create?hydfsfile=%s", flushControlPort, outputFile))
 
 		// If create failed (maybe race condition, someone else created it), retry Append
 		if err != nil || resp.StatusCode != http.StatusOK {
@@ -211,7 +221,7 @@ func FlushWordCounts(outputFile string) error {
 			log.Printf("[Operator] write_output: create failed, retrying append for %s", outputFile)
 
 			// 3. Retry Append
-			resp, err = sendRequest(fmt.Sprintf("http://localhost:18080/append?hydfsfile=%s", outputFile))
+			resp, err = sendRequest(fmt.Sprintf("http://localhost:%s/append?hydfsfile=%s", flushControlPort, outputFile))
 		}
 	}
 

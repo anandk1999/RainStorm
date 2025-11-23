@@ -3,7 +3,8 @@ package rainstorm
 import (
 	"encoding/json"
 	"fmt"
-	"mp3-g02/utils"
+	"mp4-g02/hydfs"
+	"mp4-g02/utils"
 	"net/http"
 )
 
@@ -11,13 +12,15 @@ type Server struct {
 	Master *Master
 	Worker *Worker
 	NodeID utils.NodeID
+	HyDFS  *hydfs.Server
 }
 
-func NewServer(nodeID utils.NodeID, membership *utils.MembershipList) *Server {
+func NewServer(nodeID utils.NodeID, membership *utils.MembershipList, hyDFS *hydfs.Server) *Server {
 	return &Server{
 		Master: NewMaster(membership),
-		Worker: NewWorker(nodeID.Address()),
+		Worker: NewWorker(nodeID.Address(), hyDFS),
 		NodeID: nodeID,
+		HyDFS:  hyDFS,
 	}
 }
 
@@ -102,5 +105,56 @@ func (s *Server) HandleSetTopology(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.Worker.SetJobTopology(topology)
+	w.WriteHeader(http.StatusOK)
+}
+
+// HandleSetRouting sets the task routing for remote tuple delivery (Worker only)
+func (s *Server) HandleSetRouting(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var taskRouting map[string]map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&taskRouting); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	s.Worker.SetTaskRouting(taskRouting)
+	w.WriteHeader(http.StatusOK)
+}
+
+// HandleAck handles incoming acks (Worker only)
+func (s *Server) HandleAck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var ack AckMessage
+	if err := json.NewDecoder(r.Body).Decode(&ack); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	s.Worker.ReceiveAck(&ack)
+	w.WriteHeader(http.StatusOK)
+}
+
+// HandleReportMetrics handles metric reports from workers (Master only)
+func (s *Server) HandleReportMetrics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var metrics TaskMetrics
+	if err := json.NewDecoder(r.Body).Decode(&metrics); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	s.Master.UpdateTaskMetrics(&metrics)
 	w.WriteHeader(http.StatusOK)
 }

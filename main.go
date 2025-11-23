@@ -9,13 +9,13 @@ import (
 	"io"
 	"log"
 	"mime/multipart"
-	"mp3-g02/detectors"
-	"mp3-g02/hydfs" // MP3: Import HyDFS package
-	logclient "mp3-g02/logquerier/client"
-	logcommon "mp3-g02/logquerier/common"
-	logserver "mp3-g02/logquerier/server"
-	"mp3-g02/rainstorm" // MP4: Import RainStorm package
-	"mp3-g02/utils"
+	"mp4-g02/detectors"
+	"mp4-g02/hydfs" // MP3: Import HyDFS package
+	logclient "mp4-g02/logquerier/client"
+	logcommon "mp4-g02/logquerier/common"
+	logserver "mp4-g02/logquerier/server"
+	"mp4-g02/rainstorm" // MP4: Import RainStorm package
+	"mp4-g02/utils"
 	"net/http"
 	"net/url"
 	"os"
@@ -397,21 +397,23 @@ func main() {
 	}
 	hyServer.Start() // Start background tasks
 
-	// Register failure callback to trigger re-replication on node failures
-	controller.RegisterFailureCallback(func(failedNode utils.NodeID) {
-		log.Printf("[Main] Node %s failed, triggering re-replication/rebalancing", failedNode)
-		hyServer.TriggerReReplication(fmt.Sprintf("node failure: %s", failedNode))
-	})
-	// --- End MP3 Setup ---
-
 	// --- MP4 RainStorm Setup ---
-	rainServer := rainstorm.NewServer(nodeID, controller.membership)
+	rainServer := rainstorm.NewServer(nodeID, controller.membership, hyServer)
 	// Start RainStorm Master if we are the introducer (simplification for now)
 	// In a real system, we'd use leader election
 	if *isIntroducer {
 		rainServer.Master.Start()
 	}
 	// --- End MP4 Setup ---
+
+	// Register failure callback to trigger re-replication on node failures
+	controller.RegisterFailureCallback(func(failedNode utils.NodeID) {
+		log.Printf("[Main] Node %s failed, triggering re-replication/rebalancing", failedNode)
+		hyServer.TriggerReReplication(fmt.Sprintf("node failure: %s", failedNode))
+		// Trigger RainStorm failure handling
+		rainServer.Master.HandleWorkerFailure(failedNode.String())
+	})
+	// --- End MP3 Setup ---
 
 	// Start control server (daemon API)
 	ctl := NewControlServer(controller, hyServer, rainServer, controlPort)
@@ -488,7 +490,10 @@ func NewControlServer(c *Controller, hyServer *hydfs.Server, rainServer *rainsto
 	mux.HandleFunc("/rainstorm/submit_job", cs.rainstorm.HandleSubmitJob)
 	mux.HandleFunc("/assign_task", cs.rainstorm.HandleAssignTask)
 	mux.HandleFunc("/tuple", cs.rainstorm.HandleTuple)
+	mux.HandleFunc("/ack", cs.rainstorm.HandleAck)
 	mux.HandleFunc("/set_topology", cs.rainstorm.HandleSetTopology)
+	mux.HandleFunc("/set_routing", cs.rainstorm.HandleSetRouting)
+	mux.HandleFunc("/report_metrics", cs.rainstorm.HandleReportMetrics)
 
 	cs.srv = &http.Server{
 		Addr:    fmt.Sprintf(":%d", controlPort),
@@ -688,7 +693,7 @@ func runClient(cmd string, controlPort int, args []string) {
 
 				// SSH to the VM and run the client append command there
 				sshCmd := exec.Command("ssh", "-o", "LogLevel=ERROR", vmHost,
-					fmt.Sprintf("cd mp3-g02 && ./client -cmd append %s %s",
+					fmt.Sprintf("cd mp4-g02 && ./client -cmd append %s %s",
 						lfile, hydfsFilename))
 
 				output, err := sshCmd.CombinedOutput()

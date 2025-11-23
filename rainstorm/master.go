@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"mp3-g02/utils"
+	"mp4-g02/utils"
 	"net/http"
 	"sync"
 	"time"
@@ -17,21 +17,283 @@ type Master struct {
 	jobs        map[string]*Job         // Map of JobID -> Job
 	membership  *utils.MembershipList
 	controlPort int // Port for worker communication
+
+	// Autoscaling
+	autoscaleEnabled bool
+	inputRate        float64                  // Source input rate (tuples/sec)
+	lowWatermark     float64                  // Low watermark (tuples/sec per task)
+	highWatermark    float64                  // High watermark (tuples/sec per task)
+	stageMetrics     map[string]*StageMetrics // OperatorID -> StageMetrics
+	lastScaleTime    map[string]time.Time     // OperatorID -> last scale time
 }
 
 func NewMaster(membership *utils.MembershipList) *Master {
 	return &Master{
-		workers:     make(map[string]*WorkerState),
-		jobs:        make(map[string]*Job),
-		membership:  membership,
-		controlPort: 18080, // Default control port
+		workers:       make(map[string]*WorkerState),
+		jobs:          make(map[string]*Job),
+		membership:    membership,
+		controlPort:   18080, // Default control port
+		stageMetrics:  make(map[string]*StageMetrics),
+		lastScaleTime: make(map[string]time.Time),
 	}
 }
 
 // Start starts the master background tasks
 func (m *Master) Start() {
 	log.Println("RainStorm Master started")
-	// TODO: Start monitoring loop
+
+	// Start resource manager for autoscaling
+	if m.autoscaleEnabled {
+		go m.resourceManager()
+		log.Printf("[RM] Autoscaling enabled: LW=%.2f, HW=%.2f, InputRate=%.2f",
+			m.lowWatermark, m.highWatermark, m.inputRate)
+	}
+}
+
+// EnableAutoscaling configures autoscaling parameters
+func (m *Master) EnableAutoscaling(inputRate, lowWatermark, highWatermark float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.autoscaleEnabled = true
+	m.inputRate = inputRate
+	m.lowWatermark = lowWatermark
+	m.highWatermark = highWatermark
+
+	log.Printf("[Master] Autoscaling configured: InputRate=%.2f, LW=%.2f, HW=%.2f",
+		inputRate, lowWatermark, highWatermark)
+}
+
+// resourceManager monitors task loads and triggers autoscaling
+func (m *Master) resourceManager() {
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	log.Println("[RM] Resource Manager started")
+
+	for range ticker.C {
+		m.mu.Lock()
+
+		// Compute stage metrics from task metrics
+		for opID, stageMetrics := range m.stageMetrics {
+			if stageMetrics.TaskCount == 0 {
+				m.mu.Unlock()
+				continue
+			}
+
+			avgRate := stageMetrics.TotalInputRate / float64(stageMetrics.TaskCount)
+			stageMetrics.AvgInputRate = avgRate
+
+			log.Printf("[RM] Stage %s: Tasks=%d, TotalRate=%.2f, AvgRate=%.2f (LW=%.2f, HW=%.2f)",
+				opID, stageMetrics.TaskCount, stageMetrics.TotalInputRate, avgRate,
+				m.lowWatermark, m.highWatermark)
+
+			// Check if we need to scale
+			lastScale, exists := m.lastScaleTime[opID]
+			if exists && time.Since(lastScale) < 5*time.Second {
+				// Too soon to scale again
+				m.mu.Unlock()
+				continue
+			}
+
+			// Scale down if average rate < low watermark
+			if avgRate < m.lowWatermark && stageMetrics.TaskCount > 1 {
+				log.Printf("[RM] Scaling DOWN stage %s (avgRate=%.2f < LW=%.2f)", opID, avgRate, m.lowWatermark)
+				m.scaleStage(opID, -1)
+				m.lastScaleTime[opID] = time.Now()
+			} else if avgRate > m.highWatermark {
+				// Scale up if average rate > high watermark
+				log.Printf("[RM] Scaling UP stage %s (avgRate=%.2f > HW=%.2f)", opID, avgRate, m.highWatermark)
+				m.scaleStage(opID, 1)
+				m.lastScaleTime[opID] = time.Now()
+			}
+		}
+
+		m.mu.Unlock()
+	}
+}
+
+// scaleStage adds or removes tasks from a stage
+// delta: +1 to add a task, -1 to remove a task
+func (m *Master) scaleStage(operatorID string, delta int) {
+	// Find job containing this operator
+	var targetJob *Job
+	for _, job := range m.jobs {
+		for _, task := range job.Tasks {
+			if task.OperatorID == operatorID {
+				targetJob = job
+				break
+			}
+		}
+		if targetJob != nil {
+			break
+		}
+	}
+
+	if targetJob == nil {
+		log.Printf("[RM] Cannot find job for operator %s", operatorID)
+		return
+	}
+
+	if delta > 0 {
+		// Add a new task
+		m.addTaskToStage(targetJob, operatorID)
+	} else if delta < 0 {
+		// Remove a task
+		m.removeTaskFromStage(targetJob, operatorID)
+	}
+}
+
+// addTaskToStage adds a new task to a specific stage
+func (m *Master) addTaskToStage(job *Job, operatorID string) {
+	// Find a template task from this operator
+	var templateTask *Task
+	for i := range job.Tasks {
+		if job.Tasks[i].OperatorID == operatorID {
+			templateTask = &job.Tasks[i]
+			break
+		}
+	}
+
+	if templateTask == nil {
+		return
+	}
+
+	// Create new task
+	newTaskID := fmt.Sprintf("%s-task-%d", operatorID, time.Now().UnixNano())
+	newTask := Task{
+		ID:           newTaskID,
+		OperatorID:   operatorID,
+		Type:         templateTask.Type,
+		Executable:   templateTask.Executable,
+		InputStreams: templateTask.InputStreams,
+		Config:       templateTask.Config,
+	}
+
+	// Add to job
+	job.Tasks = append(job.Tasks, newTask)
+
+	// Schedule the new task
+	aliveWorkers := m.getAliveWorkers()
+	if len(aliveWorkers) == 0 {
+		log.Printf("[RM] No alive workers to schedule new task")
+		return
+	}
+
+	targetWorker := aliveWorkers[0] // Simple: assign to first worker
+
+	// Update routing
+	if m.workers[targetWorker] == nil {
+		m.workers[targetWorker] = &WorkerState{
+			NodeID:      targetWorker,
+			ActiveTasks: []string{},
+		}
+	}
+	m.workers[targetWorker].ActiveTasks = append(m.workers[targetWorker].ActiveTasks, newTaskID)
+
+	log.Printf("[RM] Adding task %s to operator %s on worker %s", newTaskID, operatorID, targetWorker)
+
+	// Send task to worker
+	client := &http.Client{Timeout: 5 * time.Second}
+	taskJSON, _ := json.Marshal(newTask)
+	req, _ := http.NewRequest(http.MethodPost,
+		fmt.Sprintf("http://%s/assign_task", targetWorker),
+		bytes.NewReader(taskJSON))
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("[RM] Failed to assign new task: %v", err)
+	} else {
+		resp.Body.Close()
+	}
+
+	// Update stage metrics
+	if m.stageMetrics[operatorID] != nil {
+		m.stageMetrics[operatorID].TaskCount++
+	}
+
+	// Broadcast updated routing
+	m.broadcastRouting()
+}
+
+// removeTaskFromStage removes a task from a specific stage
+func (m *Master) removeTaskFromStage(job *Job, operatorID string) {
+	// Find a task to remove from this operator
+	var taskToRemove *Task
+	var taskIndex int
+	for i := range job.Tasks {
+		if job.Tasks[i].OperatorID == operatorID {
+			taskToRemove = &job.Tasks[i]
+			taskIndex = i
+			break
+		}
+	}
+
+	if taskToRemove == nil {
+		return
+	}
+
+	log.Printf("[RM] Removing task %s from operator %s", taskToRemove.ID, operatorID)
+
+	// Remove from job.Tasks
+	job.Tasks = append(job.Tasks[:taskIndex], job.Tasks[taskIndex+1:]...)
+
+	// Remove from worker state
+	for _, workerState := range m.workers {
+		for i, taskID := range workerState.ActiveTasks {
+			if taskID == taskToRemove.ID {
+				workerState.ActiveTasks = append(workerState.ActiveTasks[:i], workerState.ActiveTasks[i+1:]...)
+				break
+			}
+		}
+	}
+
+	// Update stage metrics
+	if m.stageMetrics[operatorID] != nil {
+		m.stageMetrics[operatorID].TaskCount--
+	}
+
+	// Broadcast updated routing
+	m.broadcastRouting()
+
+	// TODO: Send stop signal to worker to gracefully stop the task
+}
+
+// UpdateTaskMetrics updates the metrics for a specific task
+func (m *Master) UpdateTaskMetrics(metrics *TaskMetrics) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	// Find the operator ID for this task
+	var operatorID string
+	for _, job := range m.jobs {
+		for i := range job.Tasks {
+			if job.Tasks[i].ID == metrics.TaskID {
+				operatorID = job.Tasks[i].OperatorID
+				break
+			}
+		}
+		if operatorID != "" {
+			break
+		}
+	}
+
+	if operatorID == "" {
+		return
+	}
+
+	// Update or create stage metrics
+	if m.stageMetrics[operatorID] == nil {
+		m.stageMetrics[operatorID] = &StageMetrics{
+			OperatorID: operatorID,
+			TaskCount:  0,
+		}
+	}
+
+	// For simplicity, just track the total rate across all reporting tasks
+	// In a real system, you'd maintain per-task metrics and aggregate
+	m.stageMetrics[operatorID].TotalInputRate = metrics.InputRate
 }
 
 // SubmitJob accepts a new job and schedules it
@@ -74,35 +336,85 @@ func (m *Master) buildTopology(job *Job) map[string][]string {
 }
 
 func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
-	// For single-node demo, assign all tasks to self
-	// Get local node address
-	workerAddress := fmt.Sprintf("localhost:%d", m.controlPort)
-
-	log.Printf("Scheduling all tasks to local worker at %s", workerAddress)
-
-	// Send topology to worker first
-	topologyJSON, _ := json.Marshal(topology)
-	topologyReq, _ := http.NewRequest(http.MethodPost,
-		fmt.Sprintf("http://%s/set_topology", workerAddress),
-		bytes.NewReader(topologyJSON))
-	topologyReq.Header.Set("Content-Type", "application/json")
-
-	client := &http.Client{}
-	resp, err := client.Do(topologyReq)
-	if err != nil {
-		log.Printf("Warning: failed to send topology: %v", err)
-	} else {
-		resp.Body.Close()
+	// Get alive workers from membership
+	aliveWorkers := m.getAliveWorkers()
+	if len(aliveWorkers) == 0 {
+		return fmt.Errorf("no alive workers available")
 	}
 
-	// Assign each task
+	log.Printf("Scheduling tasks across %d workers: %v", len(aliveWorkers), aliveWorkers)
+
+	// Build task routing map: OperatorID -> (TaskID -> WorkerAddress)
+	taskRouting := make(map[string]map[string]string)
+	taskToWorker := make(map[string]string) // TaskID -> WorkerAddress
+
+	// Distribute tasks round-robin across workers
+	workerIndex := 0
 	for _, task := range job.Tasks {
-		log.Printf("Assigning task %s (%s) to worker %s", task.ID, task.OperatorID, workerAddress)
+		workerAddr := aliveWorkers[workerIndex%len(aliveWorkers)]
+		taskToWorker[task.ID] = workerAddr
+
+		// Add to routing map
+		if taskRouting[task.OperatorID] == nil {
+			taskRouting[task.OperatorID] = make(map[string]string)
+		}
+		taskRouting[task.OperatorID][task.ID] = workerAddr
+
+		// Update WorkerState
+		if m.workers[workerAddr] == nil {
+			m.workers[workerAddr] = &WorkerState{
+				NodeID:      workerAddr,
+				ActiveTasks: []string{},
+			}
+		}
+		m.workers[workerAddr].ActiveTasks = append(m.workers[workerAddr].ActiveTasks, task.ID)
+
+		workerIndex++
+	}
+
+	log.Printf("Task routing map: %v", taskRouting)
+
+	// Send topology and routing to all workers
+	client := &http.Client{Timeout: 5 * time.Second}
+	for _, workerAddr := range aliveWorkers {
+		// Send topology
+		topologyJSON, _ := json.Marshal(topology)
+		topologyReq, _ := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("http://%s/set_topology", workerAddr),
+			bytes.NewReader(topologyJSON))
+		topologyReq.Header.Set("Content-Type", "application/json")
+
+		resp, err := client.Do(topologyReq)
+		if err != nil {
+			log.Printf("Warning: failed to send topology to %s: %v", workerAddr, err)
+		} else {
+			resp.Body.Close()
+		}
+
+		// Send task routing
+		routingJSON, _ := json.Marshal(taskRouting)
+		routingReq, _ := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("http://%s/set_routing", workerAddr),
+			bytes.NewReader(routingJSON))
+		routingReq.Header.Set("Content-Type", "application/json")
+
+		resp, err = client.Do(routingReq)
+		if err != nil {
+			log.Printf("Warning: failed to send routing to %s: %v", workerAddr, err)
+		} else {
+			resp.Body.Close()
+		}
+	}
+
+	// Assign each task to its designated worker
+	for _, task := range job.Tasks {
+		workerAddr := taskToWorker[task.ID]
+		log.Printf("Assigning task %s (%s) to worker %s", task.ID, task.OperatorID, workerAddr)
 
 		// Send task to worker via HTTP
 		taskJSON, _ := json.Marshal(task)
 		req, _ := http.NewRequest(http.MethodPost,
-			fmt.Sprintf("http://%s/assign_task", workerAddress),
+			fmt.Sprintf("http://%s/assign_task", workerAddr),
 			bytes.NewReader(taskJSON))
 		req.Header.Set("Content-Type", "application/json")
 
@@ -119,8 +431,19 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 
 	log.Printf("Successfully assigned %d tasks for job %s", len(job.Tasks), job.ID)
 
+	// Initialize stage metrics for autoscaling
+	for opID, tasks := range taskRouting {
+		if m.stageMetrics[opID] == nil {
+			m.stageMetrics[opID] = &StageMetrics{
+				OperatorID: opID,
+				TaskCount:  len(tasks),
+			}
+		} else {
+			m.stageMetrics[opID].TaskCount = len(tasks)
+		}
+	}
+
 	// Give tasks a moment to initialize before they start processing
-	// This prevents race conditions where sink tasks aren't ready when source starts emitting
 	time.Sleep(500 * time.Millisecond)
 
 	return nil
@@ -144,5 +467,122 @@ func (m *Master) HandleWorkerFailure(nodeID string) {
 	defer m.mu.Unlock()
 
 	log.Printf("Master handling failure of worker: %s", nodeID)
-	// TODO: Reschedule tasks assigned to this worker
+
+	workerState, exists := m.workers[nodeID]
+	if !exists {
+		log.Printf("Worker %s not found in state", nodeID)
+		return
+	}
+
+	failedTasks := workerState.ActiveTasks
+	delete(m.workers, nodeID)
+
+	if len(failedTasks) == 0 {
+		return
+	}
+
+	log.Printf("Rescheduling %d tasks from failed worker %s", len(failedTasks), nodeID)
+
+	aliveWorkers := m.getAliveWorkers()
+	if len(aliveWorkers) == 0 {
+		log.Printf("No alive workers to reschedule tasks")
+		return
+	}
+
+	var tasksToReschedule []*Task
+	for _, taskID := range failedTasks {
+		found := false
+		for _, job := range m.jobs {
+			for i := range job.Tasks {
+				if job.Tasks[i].ID == taskID {
+					tasksToReschedule = append(tasksToReschedule, &job.Tasks[i])
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	for i, task := range tasksToReschedule {
+		targetWorker := aliveWorkers[i%len(aliveWorkers)]
+
+		if m.workers[targetWorker] == nil {
+			m.workers[targetWorker] = &WorkerState{
+				NodeID:      targetWorker,
+				ActiveTasks: []string{},
+			}
+		}
+		m.workers[targetWorker].ActiveTasks = append(m.workers[targetWorker].ActiveTasks, task.ID)
+
+		log.Printf("Reassigning task %s to %s", task.ID, targetWorker)
+
+		taskJSON, _ := json.Marshal(task)
+		req, _ := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("http://%s/assign_task", targetWorker),
+			bytes.NewReader(taskJSON))
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("Failed to assign task %s to %s: %v", task.ID, targetWorker, err)
+		} else {
+			resp.Body.Close()
+		}
+	}
+
+	// Rebuild and broadcast routing info
+	m.broadcastRouting()
+}
+
+func (m *Master) broadcastRouting() {
+	// Rebuild routing map from current worker state
+	taskRouting := make(map[string]map[string]string)
+
+	for workerAddr, state := range m.workers {
+		for _, taskID := range state.ActiveTasks {
+			// Find task to get OperatorID
+			var task *Task
+			for _, job := range m.jobs {
+				for i := range job.Tasks {
+					if job.Tasks[i].ID == taskID {
+						task = &job.Tasks[i]
+						break
+					}
+				}
+				if task != nil {
+					break
+				}
+			}
+
+			if task != nil {
+				if taskRouting[task.OperatorID] == nil {
+					taskRouting[task.OperatorID] = make(map[string]string)
+				}
+				taskRouting[task.OperatorID][task.ID] = workerAddr
+			}
+		}
+	}
+
+	aliveWorkers := m.getAliveWorkers()
+	client := &http.Client{Timeout: 5 * time.Second}
+	routingJSON, _ := json.Marshal(taskRouting)
+
+	for _, workerAddr := range aliveWorkers {
+		req, _ := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("http://%s/set_routing", workerAddr),
+			bytes.NewReader(routingJSON))
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("Warning: failed to send routing to %s: %v", workerAddr, err)
+		} else {
+			resp.Body.Close()
+		}
+	}
 }

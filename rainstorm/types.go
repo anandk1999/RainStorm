@@ -12,6 +12,13 @@ type Tuple struct {
 	Metadata  map[string]string // Additional metadata
 	Timestamp time.Time         // Creation time
 	SourceID  string            // ID of the operator that produced this tuple
+	TaskID    string            // ID of the task that produced this tuple (for acks)
+}
+
+// AckMessage represents an acknowledgement for a processed tuple
+type AckMessage struct {
+	TupleID string
+	TaskID  string // The task that processed the tuple
 }
 
 // OperatorType defines the type of operation
@@ -35,6 +42,16 @@ type Task struct {
 	// Runtime fields (not serialized in JSON)
 	InputChannel chan *Tuple   `json:"-"` // Channel for receiving tuples
 	StopChannel  chan struct{} `json:"-"` // Channel to signal task termination
+
+	// Exactly-once tracking
+	PendingAcks         map[string]*Tuple `json:"-"` // OutputID -> InputTuple (to ack upstream)
+	PendingOutputCounts map[string]int    `json:"-"` // InputID -> Count of pending outputs
+	UnackedTuples       map[string]*Tuple `json:"-"` // OutputID -> OutputTuple (for retransmission)
+	ProcessedIDs        map[string]bool   `json:"-"` // IDs of processed tuples
+	AckChannel          chan AckMessage   `json:"-"` // Channel to receive acks
+
+	// Load monitoring
+	Metrics *TaskMetrics `json:"-"`
 }
 
 // Job represents a complete stream processing topology
@@ -52,4 +69,21 @@ type WorkerState struct {
 	ActiveTasks   []string // List of Task IDs running on this worker
 	Load          float64  // Current load metric
 	LastHeartbeat time.Time
+}
+
+// TaskMetrics represents the performance metrics of a task
+type TaskMetrics struct {
+	TaskID         string
+	TuplesReceived int64
+	TuplesEmitted  int64
+	LastUpdate     time.Time
+	InputRate      float64 // Tuples per second
+}
+
+// StageMetrics represents the aggregated metrics for a stage
+type StageMetrics struct {
+	OperatorID     string
+	TotalInputRate float64
+	TaskCount      int
+	AvgInputRate   float64 // Average input rate per task
 }
