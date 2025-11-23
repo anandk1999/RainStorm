@@ -67,17 +67,33 @@ func ParseRainStormCLI(args []string) (*RainStormCLI, error) {
 		}
 		idx++
 
-		// Parse optional arguments (next arg if it doesn't look like a flag)
+		// Parse optional arguments (next arg if it doesn't look like a control arg)
 		if idx < len(args) && !isControlArg(args[idx]) {
-			// Parse key=value pairs separated by commas
-			argPairs := strings.Split(args[idx], ",")
-			for _, pair := range argPairs {
-				if pair == "" {
-					continue
+			argStr := args[idx]
+
+			// Check if it's in key=value format
+			if strings.Contains(argStr, "=") {
+				// Parse key=value pairs separated by commas
+				argPairs := strings.Split(argStr, ",")
+				for _, pair := range argPairs {
+					if pair == "" {
+						continue
+					}
+					parts := strings.SplitN(pair, "=", 2)
+					if len(parts) == 2 {
+						opConfig.Args[parts[0]] = parts[1]
+					}
 				}
-				parts := strings.SplitN(pair, "=", 2)
-				if len(parts) == 2 {
-					opConfig.Args[parts[0]] = parts[1]
+			} else {
+				// Handle positional arguments based on operator type
+				switch opConfig.Executable {
+				case "filter":
+					opConfig.Args["pattern"] = argStr
+				case "aggregate_by_key":
+					opConfig.Args["column"] = argStr
+				default:
+					// For unknown operators, treat as a generic "arg" parameter
+					opConfig.Args["arg"] = argStr
 				}
 			}
 			idx++
