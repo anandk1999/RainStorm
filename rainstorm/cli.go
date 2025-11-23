@@ -186,7 +186,7 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 	job := &Job{
 		ID:    jobID,
 		Name:  "RainStorm CLI Job",
-		Tasks: []Task{},
+		Tasks: []*Task{},
 	}
 
 	// Create source task (csv_source is always the source, operators are the stages)
@@ -196,7 +196,7 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 		"skip_header": "false",
 	}
 
-	sourceTask := Task{
+	sourceTask := &Task{
 		ID:           "task-source",
 		OperatorID:   "op-source",
 		Type:         OpSource,
@@ -235,7 +235,7 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 				taskConfig["control_port"] = "18080"
 			}
 
-			task := Task{
+			task := &Task{
 				ID:           fmt.Sprintf("task-stage%d-%d", stageIdx+1, taskIdx+1),
 				OperatorID:   opID,
 				Type:         OpTransform,
@@ -252,7 +252,7 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 
 	// Create multiple sink tasks to parallelize writes
 	for taskIdx := 0; taskIdx < cli.NtasksPerStage; taskIdx++ {
-		sinkTask := Task{
+		sinkTask := &Task{
 			ID:           fmt.Sprintf("task-sink-%d", taskIdx+1),
 			OperatorID:   "op-sink",
 			Type:         OpSink,

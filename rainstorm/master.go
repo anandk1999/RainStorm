@@ -64,6 +64,11 @@ func (m *Master) EnableAutoscaling(inputRate, lowWatermark, highWatermark float6
 	m.lowWatermark = lowWatermark
 	m.highWatermark = highWatermark
 
+	// Initialize lastScaleTime to prevent immediate scaling
+	for opID := range m.stageMetrics {
+		m.lastScaleTime[opID] = time.Now()
+	}
+
 	log.Printf("[Master] Autoscaling configured: InputRate=%.2f, LW=%.2f, HW=%.2f",
 		inputRate, lowWatermark, highWatermark)
 
@@ -77,6 +82,15 @@ func (m *Master) EnableAutoscaling(inputRate, lowWatermark, highWatermark float6
 
 // resourceManager monitors task loads and triggers autoscaling
 func (m *Master) resourceManager() {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[RM] Recovered from panic in resourceManager: %v", r)
+			m.mu.Lock()
+			m.resourceManagerRunning = false
+			m.mu.Unlock()
+		}
+	}()
+
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
@@ -88,7 +102,6 @@ func (m *Master) resourceManager() {
 		// Compute stage metrics from task metrics
 		for opID, stageMetrics := range m.stageMetrics {
 			if stageMetrics.TaskCount == 0 {
-				m.mu.Unlock()
 				continue
 			}
 
@@ -101,9 +114,8 @@ func (m *Master) resourceManager() {
 
 			// Check if we need to scale
 			lastScale, exists := m.lastScaleTime[opID]
-			if exists && time.Since(lastScale) < 5*time.Second {
+			if exists && time.Since(lastScale) < 10*time.Second {
 				// Too soon to scale again
-				m.mu.Unlock()
 				continue
 			}
 
@@ -159,9 +171,9 @@ func (m *Master) scaleStage(operatorID string, delta int) {
 func (m *Master) addTaskToStage(job *Job, operatorID string) {
 	// Find a template task from this operator
 	var templateTask *Task
-	for i := range job.Tasks {
-		if job.Tasks[i].OperatorID == operatorID {
-			templateTask = &job.Tasks[i]
+	for _, task := range job.Tasks {
+		if task.OperatorID == operatorID {
+			templateTask = task
 			break
 		}
 	}
@@ -172,7 +184,7 @@ func (m *Master) addTaskToStage(job *Job, operatorID string) {
 
 	// Create new task
 	newTaskID := fmt.Sprintf("%s-task-%d", operatorID, time.Now().UnixNano())
-	newTask := Task{
+	newTask := &Task{
 		ID:           newTaskID,
 		OperatorID:   operatorID,
 		Type:         templateTask.Type,
@@ -180,9 +192,6 @@ func (m *Master) addTaskToStage(job *Job, operatorID string) {
 		InputStreams: templateTask.InputStreams,
 		Config:       templateTask.Config,
 	}
-
-	// Add to job
-	job.Tasks = append(job.Tasks, newTask)
 
 	// Schedule the new task
 	aliveWorkers := m.getAliveWorkers()
@@ -192,6 +201,10 @@ func (m *Master) addTaskToStage(job *Job, operatorID string) {
 	}
 
 	targetWorker := aliveWorkers[0] // Simple: assign to first worker
+	newTask.VM = targetWorker       // Set VM
+
+	// Add to job
+	job.Tasks = append(job.Tasks, newTask)
 
 	// Update routing
 	if m.workers[targetWorker] == nil {
@@ -214,20 +227,22 @@ func (m *Master) addTaskToStage(job *Job, operatorID string) {
 
 	log.Printf("[RM] Adding task %s to operator %s on worker %s", newTaskID, operatorID, targetWorker)
 
-	// Send task to worker
-	client := &http.Client{Timeout: 5 * time.Second}
-	taskJSON, _ := json.Marshal(newTask)
-	req, _ := http.NewRequest(http.MethodPost,
-		fmt.Sprintf("http://%s/assign_task", targetWorker),
-		bytes.NewReader(taskJSON))
-	req.Header.Set("Content-Type", "application/json")
+	// Send task to worker asynchronously
+	go func(worker string, task *Task) {
+		client := &http.Client{Timeout: 5 * time.Second}
+		taskJSON, _ := json.Marshal(task)
+		req, _ := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("http://%s/assign_task", worker),
+			bytes.NewReader(taskJSON))
+		req.Header.Set("Content-Type", "application/json")
 
-	resp, err := client.Do(req)
-	if err != nil {
-		log.Printf("[RM] Failed to assign new task: %v", err)
-	} else {
-		resp.Body.Close()
-	}
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("[RM] Failed to assign new task: %v", err)
+		} else {
+			resp.Body.Close()
+		}
+	}(targetWorker, newTask)
 
 	// Update stage metrics
 	if m.stageMetrics[operatorID] != nil {
@@ -243,9 +258,9 @@ func (m *Master) removeTaskFromStage(job *Job, operatorID string) {
 	// Find a task to remove from this operator
 	var taskToRemove *Task
 	var taskIndex int
-	for i := range job.Tasks {
-		if job.Tasks[i].OperatorID == operatorID {
-			taskToRemove = &job.Tasks[i]
+	for i, task := range job.Tasks {
+		if task.OperatorID == operatorID {
+			taskToRemove = task
 			taskIndex = i
 			break
 		}
@@ -256,6 +271,22 @@ func (m *Master) removeTaskFromStage(job *Job, operatorID string) {
 	}
 
 	log.Printf("[RM] Removing task %s from operator %s", taskToRemove.ID, operatorID)
+
+	// Send stop signal to worker asynchronously
+	if taskToRemove.VM != "" {
+		go func(vm string, pid int) {
+			client := &http.Client{Timeout: 5 * time.Second}
+			// Use kill_task endpoint
+			url := fmt.Sprintf("http://%s/rainstorm/kill_task?vm=%s&pid=%d", vm, vm, pid)
+			req, _ := http.NewRequest(http.MethodPost, url, nil)
+			resp, err := client.Do(req)
+			if err != nil {
+				log.Printf("[RM] Failed to kill task: %v", err)
+			} else {
+				resp.Body.Close()
+			}
+		}(taskToRemove.VM, taskToRemove.PID)
+	}
 
 	// Remove from job.Tasks
 	job.Tasks = append(job.Tasks[:taskIndex], job.Tasks[taskIndex+1:]...)
@@ -277,8 +308,6 @@ func (m *Master) removeTaskFromStage(job *Job, operatorID string) {
 
 	// Broadcast updated routing
 	m.broadcastRouting()
-
-	// TODO: Send stop signal to worker to gracefully stop the task
 }
 
 // UpdateTaskMetrics updates the metrics for a specific task
@@ -289,9 +318,9 @@ func (m *Master) UpdateTaskMetrics(metrics *TaskMetrics) {
 	// Find the operator ID for this task
 	var operatorID string
 	for _, job := range m.jobs {
-		for i := range job.Tasks {
-			if job.Tasks[i].ID == metrics.TaskID {
-				operatorID = job.Tasks[i].OperatorID
+		for _, task := range job.Tasks {
+			if task.ID == metrics.TaskID {
+				operatorID = task.OperatorID
 				break
 			}
 		}
@@ -393,8 +422,7 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 
 	// Distribute tasks round-robin across workers
 	workerIndex := 0
-	for i := range job.Tasks {
-		task := &job.Tasks[i]
+	for _, task := range job.Tasks {
 		workerAddr := aliveWorkers[workerIndex%len(aliveWorkers)]
 		task.VM = workerAddr
 		taskToWorker[task.ID] = workerAddr
@@ -557,9 +585,9 @@ func (m *Master) HandleWorkerFailure(nodeID string) {
 		// Find the task in the job list
 		found := false
 		for _, job := range m.jobs {
-			for i := range job.Tasks {
-				if job.Tasks[i].ID == taskID {
-					tasksToReschedule = append(tasksToReschedule, &job.Tasks[i])
+			for _, task := range job.Tasks {
+				if task.ID == taskID {
+					tasksToReschedule = append(tasksToReschedule, task)
 					found = true
 					break
 				}
@@ -612,9 +640,9 @@ func (m *Master) broadcastRouting() {
 			// Find task to get OperatorID
 			var task *Task
 			for _, job := range m.jobs {
-				for i := range job.Tasks {
-					if job.Tasks[i].ID == taskID {
-						task = &job.Tasks[i]
+				for _, t := range job.Tasks {
+					if t.ID == taskID {
+						task = t
 						break
 					}
 				}
@@ -633,22 +661,26 @@ func (m *Master) broadcastRouting() {
 	}
 
 	aliveWorkers := m.getAliveWorkers()
-	client := &http.Client{Timeout: 5 * time.Second}
-	routingJSON, _ := json.Marshal(taskRouting)
 
-	for _, workerAddr := range aliveWorkers {
-		req, _ := http.NewRequest(http.MethodPost,
-			fmt.Sprintf("http://%s/set_routing", workerAddr),
-			bytes.NewReader(routingJSON))
-		req.Header.Set("Content-Type", "application/json")
+	// Send asynchronously to avoid blocking the master lock
+	go func(workers []string, routing map[string]map[string]string) {
+		client := &http.Client{Timeout: 5 * time.Second}
+		routingJSON, _ := json.Marshal(routing)
 
-		resp, err := client.Do(req)
-		if err != nil {
-			log.Printf("Warning: failed to send routing to %s: %v", workerAddr, err)
-		} else {
-			resp.Body.Close()
+		for _, workerAddr := range workers {
+			req, _ := http.NewRequest(http.MethodPost,
+				fmt.Sprintf("http://%s/set_routing", workerAddr),
+				bytes.NewReader(routingJSON))
+			req.Header.Set("Content-Type", "application/json")
+
+			resp, err := client.Do(req)
+			if err != nil {
+				log.Printf("Warning: failed to send routing to %s: %v", workerAddr, err)
+			} else {
+				resp.Body.Close()
+			}
 		}
-	}
+	}(aliveWorkers, taskRouting)
 }
 
 // GetTaskList returns information about all active tasks
@@ -686,8 +718,7 @@ func (m *Master) UpdateTaskStatus(taskID, vm string, pid int) {
 	defer m.mu.Unlock()
 
 	for _, job := range m.jobs {
-		for i := range job.Tasks {
-			task := &job.Tasks[i]
+		for _, task := range job.Tasks {
 			if task.ID == taskID {
 				task.VM = vm
 				task.PID = pid

@@ -72,7 +72,7 @@ type Task struct {
 type Job struct {
 	ID        string
 	Name      string
-	Tasks     []Task
+	Tasks     []*Task
 	StartTime time.Time
 	Status    string
 
