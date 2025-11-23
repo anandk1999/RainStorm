@@ -237,8 +237,9 @@ func FlushWordCounts(outputFile string) error {
 
 	log.Printf("[Operator] write_output: flushed %d words to %s", len(wordCountState), outputFile)
 
-	// Clear state after flushing
-	wordCountState = make(map[string]int)
+	// Don't clear state after flushing - accumulate counts across all flushes
+	// This ensures we don't lose data if more tuples arrive after a flush
+	// wordCountState = make(map[string]int)  // REMOVED
 
 	return nil
 }
