@@ -455,12 +455,13 @@ func (m *Master) getAliveWorkers() []string {
 	members := m.membership.GetAllMembers()
 	for _, member := range members {
 		if member.Status == utils.Alive {
-			alive = append(alive, member.ID.String())
+			alive = append(alive, member.ID.Address())
 		}
 	}
 	return alive
 }
 
+// HandleWorkerFailure is called when a node failure is detected
 // HandleWorkerFailure is called when a node failure is detected
 func (m *Master) HandleWorkerFailure(nodeID string) {
 	m.mu.Lock()
