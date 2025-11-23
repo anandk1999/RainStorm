@@ -367,7 +367,8 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 	writer := multipart.NewWriter(&buf)
 
 	// Add the data as a file part
-	part, err := writer.CreateFormFile("file", "data.txt")
+	// HyDFS expects "localfile" as the file part name
+	part, err := writer.CreateFormFile("localfile", "data.txt")
 	if err != nil {
 		log.Printf("[Operator] simple_sink: failed to create form file: %v", err)
 		return
@@ -381,7 +382,8 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 	}
 
 	// Add filename field
-	if err := writer.WriteField("filename", outputFile); err != nil {
+	// HyDFS expects "hydfsfile" as the filename field
+	if err := writer.WriteField("hydfsfile", outputFile); err != nil {
 		log.Printf("[Operator] simple_sink: failed to write filename field: %v", err)
 		return
 	}
@@ -391,8 +393,11 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 		return
 	}
 
+	// Capture the body bytes so we can reuse them if needed
+	bodyBytes := buf.Bytes()
+
 	// Send append request
-	req, err := http.NewRequest("POST", endpoint, &buf)
+	req, err := http.NewRequest("POST", endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		log.Printf("[Operator] simple_sink: failed to create request: %v", err)
 		return
@@ -405,7 +410,7 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 		log.Printf("[Operator] simple_sink: append failed: %v", err)
 		// Try create if append failed (file might not exist)
 		createEndpoint := fmt.Sprintf("http://localhost:%s/hydfs/create", controlPort)
-		req2, _ := http.NewRequest("POST", createEndpoint, bytes.NewBuffer(buf.Bytes()))
+		req2, _ := http.NewRequest("POST", createEndpoint, bytes.NewReader(bodyBytes))
 		req2.Header.Set("Content-Type", writer.FormDataContentType())
 		resp2, err2 := client.Do(req2)
 		if err2 != nil {
