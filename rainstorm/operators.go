@@ -83,7 +83,7 @@ func WordCountOperator(input *Tuple, emit func(*Tuple), config map[string]string
 	// Split line into words and count
 	words := strings.Fields(input.Value)
 
-	for _, word := range words {
+	for i, word := range words {
 		// Normalize word (lowercase, remove punctuation)
 		word = strings.ToLower(strings.Trim(word, ".,!?;:\"'"))
 		if word == "" {
@@ -91,8 +91,9 @@ func WordCountOperator(input *Tuple, emit func(*Tuple), config map[string]string
 		}
 
 		// Emit a count tuple for this word
+		// Use index to ensure unique IDs for multiple occurrences of the same word
 		tuple := &Tuple{
-			ID:    fmt.Sprintf("count-%s-%s", input.ID, word),
+			ID:    fmt.Sprintf("count-%s-%d-%s", input.ID, i, word),
 			Key:   word,
 			Value: "1", // Count of 1 for this occurrence
 		}
