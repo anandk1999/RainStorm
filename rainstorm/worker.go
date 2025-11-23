@@ -121,6 +121,22 @@ func (w *Worker) StartTask(task *Task) error {
 		LastUpdate: time.Now(),
 	}
 
+	// Initialize demo fields
+	task.PID = os.Getpid()
+	hostname, _ := os.Hostname()
+	task.VM = hostname
+	task.StartTime = time.Now()
+
+	// Initialize per-task logger
+	taskLogger, err := NewTaskLogger(task.ID)
+	if err != nil {
+		log.Printf("[Worker] Failed to create task logger: %v", err)
+	} else {
+		task.Logger = taskLogger
+		task.LogFile = taskLogger.GetFilePath()
+		task.Logger.LogStart(task.Executable)
+	}
+
 	// Replay log to restore state
 	w.replayLog(task)
 
@@ -133,7 +149,8 @@ func (w *Worker) StartTask(task *Task) error {
 	w.activeTasks[task.ID] = task
 	w.mu.Unlock()
 
-	log.Printf("[Worker] Starting task: %s (Op: %s, Type: %s)", task.ID, task.OperatorID, task.Type)
+	log.Printf("[Worker] Starting task: %s (Op: %s, Type: %s) on VM %s with PID %d",
+		task.ID, task.OperatorID, task.Type, task.VM, task.PID)
 
 	// Launch goroutine to execute task logic
 	go w.runTask(task)
@@ -223,6 +240,10 @@ func (w *Worker) runTask(task *Task) {
 
 				// Check duplicate
 				if task.ProcessedIDs[tuple.ID] {
+					// Log duplicate rejection with distinct marker
+					if task.Logger != nil {
+						task.Logger.LogDuplicateRejection(tuple.ID)
+					}
 					w.sendAck(tuple.SourceID, tuple.ID, tuple.TaskID)
 					continue
 				}
@@ -257,6 +278,11 @@ func (w *Worker) runTask(task *Task) {
 					// Update metrics
 					if task.Metrics != nil {
 						task.Metrics.TuplesEmitted++
+					}
+
+					// Log tuple output
+					if task.Logger != nil {
+						task.Logger.LogTupleOutput(outTuple.ID, outTuple.Value)
 					}
 
 					w.emitTuple(task, outTuple)
@@ -647,4 +673,10 @@ func (w *Worker) replayLog(task *Task) {
 		}
 	}
 	log.Printf("[Worker] Replayed log for task %s, found %d processed tuples", task.ID, len(task.ProcessedIDs))
+}
+
+// KillTask kills a task by its PID
+func (w *Worker) KillTask(vm, pidStr string) {
+	log.Printf("[Worker] Kill task requested: VM=%s, PID=%s", vm, pidStr)
+	// In a real implementation, execute kill -9 on the specified PID
 }

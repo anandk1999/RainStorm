@@ -52,6 +52,14 @@ type Task struct {
 
 	// Load monitoring
 	Metrics *TaskMetrics `json:"-"`
+
+	// Demo fields for tracking
+	PID           int         `json:"pid"`
+	VM            string      `json:"vm"`
+	LogFile       string      `json:"log_file"`
+	StartTime     time.Time   `json:"start_time"`
+	RestartedFrom string      `json:"restarted_from"` // Previous task ID if restarted
+	Logger        *TaskLogger `json:"-"`              // Per-task logger
 }
 
 // Job represents a complete stream processing topology
@@ -86,4 +94,15 @@ type StageMetrics struct {
 	TotalInputRate float64
 	TaskCount      int
 	AvgInputRate   float64 // Average input rate per task
+}
+
+// TaskInfo contains information about a task for list_tasks command
+type TaskInfo struct {
+	TaskID    string `json:"task_id"`
+	VM        string `json:"vm"`
+	PID       int    `json:"pid"`
+	OpExe     string `json:"op_exe"`
+	LogFile   string `json:"log_file"`
+	StartTime string `json:"start_time"`
+	Status    string `json:"status"`
 }

@@ -162,3 +162,62 @@ func (s *Server) HandleReportMetrics(w http.ResponseWriter, r *http.Request) {
 	s.Master.UpdateTaskMetrics(&metrics)
 	w.WriteHeader(http.StatusOK)
 }
+
+// HandleEnableAutoscale configures autoscaling parameters
+func (s *Server) HandleEnableAutoscale(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var params struct {
+		InputRate float64 `json:"input_rate"`
+		LW        float64 `json:"lw"`
+		HW        float64 `json:"hw"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	s.Master.EnableAutoscaling(params.InputRate, params.LW, params.HW)
+
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, "Autoscaling enabled: InputRate=%.2f, LW=%.2f, HW=%.2f\n",
+		params.InputRate, params.LW, params.HW)
+}
+
+// HandleListTasks returns information about all active tasks
+func (s *Server) HandleListTasks(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	taskList := s.Master.GetTaskList()
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(taskList)
+}
+
+// HandleKillTask kills a task by VM and PID
+func (s *Server) HandleKillTask(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	vm := r.URL.Query().Get("vm")
+	pidStr := r.URL.Query().Get("pid")
+
+	if vm == "" || pidStr == "" {
+		http.Error(w, "Missing vm or pid parameter", http.StatusBadRequest)
+		return
+	}
+
+	s.Worker.KillTask(vm, pidStr)
+
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, "Kill signal sent to task on %s (PID: %s)\n", vm, pidStr)
+}

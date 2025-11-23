@@ -25,6 +25,9 @@ type Master struct {
 	highWatermark    float64                  // High watermark (tuples/sec per task)
 	stageMetrics     map[string]*StageMetrics // OperatorID -> StageMetrics
 	lastScaleTime    map[string]time.Time     // OperatorID -> last scale time
+
+	// Leader logging
+	leaderLogger *LeaderLogger
 }
 
 func NewMaster(membership *utils.MembershipList) *Master {
@@ -299,10 +302,20 @@ func (m *Master) UpdateTaskMetrics(metrics *TaskMetrics) {
 // SubmitJob accepts a new job and schedules it
 func (m *Master) SubmitJob(job *Job) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	log.Printf("Received job submission: %s", job.ID)
 	m.jobs[job.ID] = job
+
+	// Create leader logger for this job
+	leaderLogger, err := NewLeaderLogger(job.ID)
+	if err != nil {
+		log.Printf("[Master] Failed to create leader logger: %v", err)
+	} else {
+		m.leaderLogger = leaderLogger
+		m.leaderLogger.LogJobStart(job.ID, len(job.Tasks))
+	}
+
+	m.mu.Unlock()
 
 	// Build topology map
 	topology := m.buildTopology(job)
@@ -312,6 +325,9 @@ func (m *Master) SubmitJob(job *Job) error {
 	if err := m.scheduleJob(job, topology); err != nil {
 		return fmt.Errorf("failed to schedule job: %v", err)
 	}
+
+	// Start metrics logging goroutine
+	go m.logMetricsPeriodically(job.ID)
 
 	return nil
 }
@@ -588,5 +604,64 @@ func (m *Master) broadcastRouting() {
 		} else {
 			resp.Body.Close()
 		}
+	}
+}
+
+// GetTaskList returns information about all active tasks
+func (m *Master) GetTaskList() []TaskInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	var taskList []TaskInfo
+
+	for _, job := range m.jobs {
+		for _, task := range job.Tasks {
+			info := TaskInfo{
+				TaskID:    task.ID,
+				VM:        task.VM,
+				PID:       task.PID,
+				OpExe:     task.Executable,
+				LogFile:   task.LogFile,
+				StartTime: task.StartTime.Format(time.RFC3339),
+				Status:    "running",
+			}
+			taskList = append(taskList, info)
+		}
+	}
+
+	return taskList
+}
+
+// logMetricsPeriodically logs tuples/sec metrics every second for each task
+func (m *Master) logMetricsPeriodically(jobID string) {
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		<-ticker.C
+
+		m.mu.RLock()
+		job, exists := m.jobs[jobID]
+		if !exists {
+			m.mu.RUnlock()
+			return
+		}
+
+		// Log metrics for each task
+		for _, task := range job.Tasks {
+			if task.Metrics != nil {
+				elapsed := time.Since(task.Metrics.LastUpdate).Seconds()
+				tuplesPerSec := 0.0
+				if elapsed > 0 {
+					tuplesPerSec = float64(task.Metrics.TuplesEmitted) / elapsed
+				}
+
+				if m.leaderLogger != nil {
+					m.leaderLogger.LogMetrics(task.ID, tuplesPerSec,
+						task.Metrics.TuplesReceived, task.Metrics.TuplesEmitted)
+				}
+			}
+		}
+		m.mu.RUnlock()
 	}
 }

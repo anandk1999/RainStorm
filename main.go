@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -275,7 +276,7 @@ func main() {
 		port          = flag.Int("port", 8080, "UDP port to listen on")
 		introducerIP  = flag.String("introducer", "", "Introducer IP:Port")
 		isIntroducer  = flag.Bool("is-introducer", false, "Act as introducer")
-		cmd           = flag.String("cmd", "", "Client command: list_mem, list_mem_ids, list_self, join, leave, display_suspects, grep_logs, create, get, append, merge, ls, liststore, getfromreplica, multiappend")
+		cmd           = flag.String("cmd", "", "Client command: list_mem, list_mem_ids, list_self, join, leave, display_suspects, grep_logs, create, get, append, merge, ls, liststore, getfromreplica, multiappend, rainstorm")
 		controlPortIn = flag.Int("control-port", 0, "Control server port on localhost (default: port+10000)")
 		foreground    = flag.Bool("foreground", false, "Run in foreground (do not daemonize)")
 	)
@@ -494,6 +495,9 @@ func NewControlServer(c *Controller, hyServer *hydfs.Server, rainServer *rainsto
 	mux.HandleFunc("/set_topology", cs.rainstorm.HandleSetTopology)
 	mux.HandleFunc("/set_routing", cs.rainstorm.HandleSetRouting)
 	mux.HandleFunc("/report_metrics", cs.rainstorm.HandleReportMetrics)
+	mux.HandleFunc("/rainstorm/enable_autoscale", cs.rainstorm.HandleEnableAutoscale)
+	mux.HandleFunc("/rainstorm/list_tasks", cs.rainstorm.HandleListTasks)
+	mux.HandleFunc("/rainstorm/kill_task", cs.rainstorm.HandleKillTask)
 
 	cs.srv = &http.Server{
 		Addr:    fmt.Sprintf(":%d", controlPort),
@@ -734,6 +738,54 @@ func runClient(cmd string, controlPort int, args []string) {
 		defer resp.Body.Close()
 		body, _ := io.ReadAll(resp.Body)
 		fmt.Println(string(body))
+		return
+
+	case "rainstorm":
+		// RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ...
+		//           <hydfs_src> <hydfs_dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
+		if len(args) < 2 {
+			log.Fatal("rainstorm requires: <introducer_addr> <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <rate> <lw> <hw>")
+		}
+
+		introducerAddr := args[0]
+		cliArgs := args[1:]
+
+		// Parse RainStorm CLI
+		cli, err := rainstorm.ParseRainStormCLI(cliArgs)
+		if err != nil {
+			log.Fatalf("Failed to parse RainStorm command: %v", err)
+		}
+
+		// Generate job from CLI
+		job, err := cli.GenerateJob(fmt.Sprintf("rainstorm-job-%d", time.Now().Unix()))
+		if err != nil {
+			log.Fatalf("Failed to generate job: %v", err)
+		}
+
+		// Send to Master
+		remoteBase := buildRemoteBaseURL(introducerAddr, controlPort)
+		endpoint = remoteBase + "/rainstorm/submit_job"
+
+		jobData, _ := json.Marshal(job)
+		resp, err := http.Post(endpoint, "application/json", bytes.NewBuffer(jobData))
+		if err != nil {
+			log.Fatalf("Failed to submit job: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		fmt.Println(string(body))
+
+		// Enable autoscaling if requested
+		if cli.AutoscaleEnabled {
+			autoscaleEndpoint := remoteBase + "/rainstorm/enable_autoscale"
+			autoscaleData := map[string]float64{
+				"input_rate": cli.InputRate,
+				"lw":         cli.LowWatermark,
+				"hw":         cli.HighWatermark,
+			}
+			autoscaleJSON, _ := json.Marshal(autoscaleData)
+			http.Post(autoscaleEndpoint, "application/json", bytes.NewBuffer(autoscaleJSON))
+		}
 		return
 
 	default:

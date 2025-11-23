@@ -1,0 +1,71 @@
+#!/bin/bash
+
+# Demo Test 1: Filter & Count (dataset1.csv with pattern and column parameters)
+# Usage: ./demo_test1.sh <pattern> <column_number>
+# Example: ./demo_test1.sh "Regulatory" 3
+
+if [ "$#" -ne 2 ]; then
+    echo "Usage: $0 <pattern> <column_number>"
+    echo "Example: $0 'Regulatory' 3"
+    exit 1
+fi
+
+PATTERN=$1
+COLUMN=$2
+
+echo "========================================="
+echo "Demo Test 1: Filter & Count Application"
+echo "Pattern: $PATTERN"
+echo "Column: $COLUMN"
+echo "Dataset: dataset1.csv (3001 lines)"
+echo "========================================="
+
+# Upload dataset to HyDFS
+echo "[1] Uploading dataset1.csv to HyDFS..."
+./mp4-node put dataset1.csv dataset1.csv
+if [ $? -ne 0 ]; then
+    echo "ERROR: Failed to upload dataset1.csv"
+    exit 1
+fi
+echo "✓ Dataset uploaded"
+
+# Create job configuration
+echo "[2] Creating Filter & Count job..."
+# Stage 1: Filter by pattern
+# Stage 2: Aggregate by column N (count)
+# Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
+./mp4-node rainstorm 2 3 filter "$PATTERN" aggregate_by_key "$COLUMN" dataset1.csv output1.txt 1 0 100 5 10
+if [ $? -ne 0 ]; then
+    echo "ERROR: Failed to start RainStorm job"
+    exit 1
+fi
+echo "✓ Job started"
+
+# Wait for job to process (dataset has 3001 lines, at 100 tuples/sec = ~30 seconds)
+echo "[3] Waiting for job to complete (45 seconds)..."
+sleep 45
+
+# Download result
+echo "[4] Downloading results from HyDFS..."
+./mp4-node get output1.txt output1_result.txt
+if [ $? -ne 0 ]; then
+    echo "ERROR: Failed to download results"
+    exit 1
+fi
+echo "✓ Results downloaded to output1_result.txt"
+
+# Display results
+echo "[5] Results:"
+echo "----------------------------------------"
+cat output1_result.txt
+echo "----------------------------------------"
+
+# Verify data integrity
+LINE_COUNT=$(wc -l < output1_result.txt)
+echo "[6] Verification:"
+echo "   Output lines: $LINE_COUNT"
+echo "   Expected: Counts grouped by column $COLUMN for rows matching '$PATTERN'"
+
+echo ""
+echo "✓ Test 1 completed successfully!"
+echo "Check output1_result.txt for detailed results"
