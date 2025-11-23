@@ -211,6 +211,7 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 			InputStreams: []string{sinkInputStream},
 			Config: map[string]string{
 				"output_file": cli.HyDFSDestFilename,
+				"task_id":     fmt.Sprintf("task-sink-%d", taskIdx+1),
 			},
 		}
 		job.Tasks = append(job.Tasks, sinkTask)

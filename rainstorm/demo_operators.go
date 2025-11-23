@@ -350,6 +350,18 @@ var sinkClient = &http.Client{
 	},
 }
 
+// Buffer for batching sink writes
+type SinkBuffer struct {
+	lines     []string
+	lastFlush time.Time
+	mu        sync.Mutex
+}
+
+var (
+	sinkBuffers   = make(map[string]*SinkBuffer)
+	sinkBuffersMu sync.Mutex
+)
+
 // SimpleSinkOperator writes tuples directly to HyDFS without aggregation
 // This is used for identity and other tests where we want raw tuple output
 func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
@@ -363,13 +375,64 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 		return
 	}
 
+	taskID := config["task_id"]
+	if taskID == "" {
+		// Fallback if task_id not provided (should not happen with updated cli.go)
+		taskID = "default-sink"
+	}
+
 	controlPort := config["control_port"]
 	if controlPort == "" {
 		controlPort = "18080"
 	}
 
-	// Write tuple value directly to HyDFS
-	// Use append to add this line to the file
+	// Get or create buffer for this task
+	sinkBuffersMu.Lock()
+	buffer, exists := sinkBuffers[taskID]
+	if !exists {
+		buffer = &SinkBuffer{
+			lines:     make([]string, 0, 100),
+			lastFlush: time.Now(),
+		}
+		sinkBuffers[taskID] = buffer
+
+		// Start background flusher for this task if it's new
+		go func(tid string, buf *SinkBuffer, port, file string) {
+			ticker := time.NewTicker(1 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				flushSinkBuffer(tid, buf, port, file)
+			}
+		}(taskID, buffer, controlPort, outputFile)
+	}
+	sinkBuffersMu.Unlock()
+
+	// Add to buffer
+	buffer.mu.Lock()
+	buffer.lines = append(buffer.lines, input.Value)
+	shouldFlush := len(buffer.lines) >= 100
+	buffer.mu.Unlock()
+
+	if shouldFlush {
+		flushSinkBuffer(taskID, buffer, controlPort, outputFile)
+	}
+}
+
+func flushSinkBuffer(taskID string, buffer *SinkBuffer, controlPort, outputFile string) {
+	buffer.mu.Lock()
+	if len(buffer.lines) == 0 {
+		buffer.mu.Unlock()
+		return
+	}
+
+	// Copy lines to flush and clear buffer
+	data := strings.Join(buffer.lines, "\n") + "\n"
+	buffer.lines = buffer.lines[:0]
+	buffer.lastFlush = time.Now()
+	buffer.mu.Unlock()
+
+	// Write batch to HyDFS
+	// Use append to add this batch to the file
 	endpoint := fmt.Sprintf("http://localhost:%s/append", controlPort)
 
 	// Create multipart form with the line data
@@ -377,22 +440,18 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 	writer := multipart.NewWriter(&buf)
 
 	// Add the data as a file part
-	// HyDFS expects "localfile" as the file part name
 	part, err := writer.CreateFormFile("localfile", "data.txt")
 	if err != nil {
 		log.Printf("[Operator] simple_sink: failed to create form file: %v", err)
 		return
 	}
 
-	// Write tuple value plus newline
-	line := input.Value + "\n"
-	if _, err := part.Write([]byte(line)); err != nil {
+	if _, err := part.Write([]byte(data)); err != nil {
 		log.Printf("[Operator] simple_sink: failed to write data: %v", err)
 		return
 	}
 
 	// Add filename field
-	// HyDFS expects "hydfsfile" as the filename field
 	if err := writer.WriteField("hydfsfile", outputFile); err != nil {
 		log.Printf("[Operator] simple_sink: failed to write filename field: %v", err)
 		return
@@ -403,11 +462,8 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 		return
 	}
 
-	// Capture the body bytes so we can reuse them if needed
-	bodyBytes := buf.Bytes()
-
 	// Send append request
-	req, err := http.NewRequest("POST", endpoint, bytes.NewReader(bodyBytes))
+	req, err := http.NewRequest("POST", endpoint, &buf)
 	if err != nil {
 		log.Printf("[Operator] simple_sink: failed to create request: %v", err)
 		return
@@ -423,32 +479,35 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 		shouldTryCreate = true
 	} else {
 		if resp.StatusCode != http.StatusOK {
-			// If not OK, it might be because file doesn't exist
-			// HyDFS returns 400 or 404 usually
 			shouldTryCreate = true
-			body, _ := io.ReadAll(resp.Body)
-			log.Printf("[Operator] simple_sink: append returned status %d: %s. Trying create...", resp.StatusCode, string(body))
+			// body, _ := io.ReadAll(resp.Body)
+			// log.Printf("[Operator] simple_sink: append returned status %d: %s. Trying create...", resp.StatusCode, string(body))
 		}
 		resp.Body.Close()
 	}
 
 	if shouldTryCreate {
-		// Try create if append failed (file might not exist)
+		// Re-create body for retry (buffer was consumed)
+		// Since we consumed the buffer, we need to rebuild it.
+		// This is expensive but rare (only on first write).
+		// Ideally we should have kept the bytes, but for simplicity let's rebuild.
+
+		var buf2 bytes.Buffer
+		writer2 := multipart.NewWriter(&buf2)
+		part2, _ := writer2.CreateFormFile("localfile", "data.txt")
+		part2.Write([]byte(data))
+		writer2.WriteField("hydfsfile", outputFile)
+		writer2.Close()
+
 		createEndpoint := fmt.Sprintf("http://localhost:%s/create", controlPort)
-		req2, _ := http.NewRequest("POST", createEndpoint, bytes.NewReader(bodyBytes))
-		req2.Header.Set("Content-Type", writer.FormDataContentType())
+		req2, _ := http.NewRequest("POST", createEndpoint, &buf2)
+		req2.Header.Set("Content-Type", writer2.FormDataContentType())
 		resp2, err2 := sinkClient.Do(req2)
 		if err2 != nil {
 			log.Printf("[Operator] simple_sink: create also failed: %v", err2)
 			return
 		}
 		defer resp2.Body.Close()
-
-		if resp2.StatusCode != http.StatusOK {
-			body, _ := io.ReadAll(resp2.Body)
-			log.Printf("[Operator] simple_sink: create returned status %d: %s", resp2.StatusCode, string(body))
-		}
-		return
 	}
 }
 
