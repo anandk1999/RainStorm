@@ -360,7 +360,7 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 
 	// Write tuple value directly to HyDFS
 	// Use append to add this line to the file
-	endpoint := fmt.Sprintf("http://localhost:%s/hydfs/append", controlPort)
+	endpoint := fmt.Sprintf("http://localhost:%s/append", controlPort)
 
 	// Create multipart form with the line data
 	var buf bytes.Buffer
@@ -425,7 +425,7 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 
 	if shouldTryCreate {
 		// Try create if append failed (file might not exist)
-		createEndpoint := fmt.Sprintf("http://localhost:%s/hydfs/create", controlPort)
+		createEndpoint := fmt.Sprintf("http://localhost:%s/create", controlPort)
 		req2, _ := http.NewRequest("POST", createEndpoint, bytes.NewReader(bodyBytes))
 		req2.Header.Set("Content-Type", writer.FormDataContentType())
 		resp2, err2 := client.Do(req2)
