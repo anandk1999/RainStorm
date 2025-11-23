@@ -19,7 +19,11 @@ for vm in $VMS; do
     # Sync modified files
     scp rainstorm/demo_operators.go saik2@$vm:~/mp4-g02/rainstorm/
     scp rainstorm/cli.go saik2@$vm:~/mp4-g02/rainstorm/
+    scp rainstorm/master.go saik2@$vm:~/mp4-g02/rainstorm/
+    scp rainstorm/worker.go saik2@$vm:~/mp4-g02/rainstorm/
+    scp rainstorm/server.go saik2@$vm:~/mp4-g02/rainstorm/
     scp scripts/demo_test0.sh saik2@$vm:~/mp4-g02/scripts/
+    scp scripts/demo_test2.sh saik2@$vm:~/mp4-g02/scripts/
     
     # Rebuild on VM
     ssh saik2@$vm "cd mp4-g02 && go build -o mp4-node main.go"

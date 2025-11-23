@@ -366,9 +366,12 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 
 	// Distribute tasks round-robin across workers
 	workerIndex := 0
-	for _, task := range job.Tasks {
+	for i := range job.Tasks {
+		task := &job.Tasks[i]
 		workerAddr := aliveWorkers[workerIndex%len(aliveWorkers)]
+		task.VM = workerAddr
 		taskToWorker[task.ID] = workerAddr
+		log.Printf("[Master] Assigned task %s to VM %s", task.ID, task.VM)
 
 		// Add to routing map
 		if taskRouting[task.OperatorID] == nil {
@@ -616,6 +619,10 @@ func (m *Master) GetTaskList() []TaskInfo {
 
 	for _, job := range m.jobs {
 		for _, task := range job.Tasks {
+			// Debug log
+			if task.VM == "" {
+				log.Printf("[Master] GetTaskList: Task %s has empty VM!", task.ID)
+			}
 			info := TaskInfo{
 				TaskID:    task.ID,
 				VM:        task.VM,
@@ -630,6 +637,25 @@ func (m *Master) GetTaskList() []TaskInfo {
 	}
 
 	return taskList
+}
+
+// UpdateTaskStatus updates the VM and PID for a task
+func (m *Master) UpdateTaskStatus(taskID, vm string, pid int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for _, job := range m.jobs {
+		for i := range job.Tasks {
+			task := &job.Tasks[i]
+			if task.ID == taskID {
+				task.VM = vm
+				task.PID = pid
+				log.Printf("[Master] Updated task %s status: VM=%s, PID=%d", taskID, vm, pid)
+				return
+			}
+		}
+	}
+	log.Printf("[Master] Warning: UpdateTaskStatus called for unknown task %s", taskID)
 }
 
 // logMetricsPeriodically logs tuples/sec metrics every second for each task

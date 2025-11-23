@@ -6,6 +6,7 @@ import (
 	"mp4-g02/hydfs"
 	"mp4-g02/utils"
 	"net/http"
+	"strconv"
 )
 
 type Server struct {
@@ -220,4 +221,30 @@ func (s *Server) HandleKillTask(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprintf(w, "Kill signal sent to task on %s (PID: %s)\n", vm, pidStr)
+}
+
+// HandleUpdateTaskStatus updates the status of a task (VM, PID)
+func (s *Server) HandleUpdateTaskStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	taskID := r.URL.Query().Get("task_id")
+	vm := r.URL.Query().Get("vm")
+	pidStr := r.URL.Query().Get("pid")
+
+	if taskID == "" || vm == "" || pidStr == "" {
+		http.Error(w, "Missing parameters", http.StatusBadRequest)
+		return
+	}
+
+	pid, err := strconv.Atoi(pidStr)
+	if err != nil {
+		http.Error(w, "Invalid PID", http.StatusBadRequest)
+		return
+	}
+
+	s.Master.UpdateTaskStatus(taskID, vm, pid)
+	w.WriteHeader(http.StatusOK)
 }

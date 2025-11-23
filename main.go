@@ -411,8 +411,14 @@ func main() {
 	controller.RegisterFailureCallback(func(failedNode utils.NodeID) {
 		log.Printf("[Main] Node %s failed, triggering re-replication/rebalancing", failedNode)
 		hyServer.TriggerReReplication(fmt.Sprintf("node failure: %s", failedNode))
+
 		// Trigger RainStorm failure handling
-		rainServer.Master.HandleWorkerFailure(failedNode.String())
+		// Convert membership port to control port for worker tracking
+		// failedNode format: "IP:membership_port" (e.g., "172.22.94.193:8087")
+		// Master tracks workers as: "IP:control_port" (e.g., "172.22.94.193:18080")
+		failedWorkerAddr := fmt.Sprintf("%s:%d", failedNode.IP, controlPort)
+		log.Printf("[Main] Triggering RainStorm recovery for worker %s", failedWorkerAddr)
+		rainServer.Master.HandleWorkerFailure(failedWorkerAddr)
 	})
 	// --- End MP3 Setup ---
 

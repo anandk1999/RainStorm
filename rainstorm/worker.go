@@ -171,6 +171,22 @@ func (w *Worker) StartTask(task *Task) error {
 	// Launch log flusher
 	go w.logFlusher(task)
 
+	// Report status to master
+	go func() {
+		// Retry a few times in case master is busy
+		for i := 0; i < 3; i++ {
+			url := fmt.Sprintf("http://%s/rainstorm/update_task_status?task_id=%s&vm=%s&pid=%d",
+				w.masterAddr, task.ID, task.VM, task.PID)
+			resp, err := http.Post(url, "application/json", nil)
+			if err == nil {
+				resp.Body.Close()
+				return
+			}
+			log.Printf("[Worker] Failed to update task status (attempt %d): %v", i+1, err)
+			time.Sleep(1 * time.Second)
+		}
+	}()
+
 	return nil
 }
 
@@ -734,6 +750,9 @@ func (w *Worker) replayLog(task *Task) {
 
 // KillTask kills a task by its PID
 func (w *Worker) KillTask(vm, pidStr string) {
-	log.Printf("[Worker] Kill task requested: VM=%s, PID=%s", vm, pidStr)
-	// In a real implementation, execute kill -9 on the specified PID
+	log.Printf("[Worker] Kill task requested: VM=%s, PID=%s. Exiting process to simulate failure.", vm, pidStr)
+	// Simulate crash by exiting the process
+	// In a real system with separate processes, we would kill the specific PID.
+	// Here, since tasks run in the worker process, we kill the worker.
+	os.Exit(1)
 }
