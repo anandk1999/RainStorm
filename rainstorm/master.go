@@ -192,7 +192,17 @@ func (m *Master) addTaskToStage(job *Job, operatorID string) {
 			ActiveTasks: []string{},
 		}
 	}
-	m.workers[targetWorker].ActiveTasks = append(m.workers[targetWorker].ActiveTasks, newTaskID)
+	// Append only if not already present
+	already := false
+	for _, tID := range m.workers[targetWorker].ActiveTasks {
+		if tID == newTaskID {
+			already = true
+			break
+		}
+	}
+	if !already {
+		m.workers[targetWorker].ActiveTasks = append(m.workers[targetWorker].ActiveTasks, newTaskID)
+	}
 
 	log.Printf("[RM] Adding task %s to operator %s on worker %s", newTaskID, operatorID, targetWorker)
 
@@ -386,7 +396,17 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 				ActiveTasks: []string{},
 			}
 		}
-		m.workers[workerAddr].ActiveTasks = append(m.workers[workerAddr].ActiveTasks, task.ID)
+		// Append only if not already present
+		already := false
+		for _, tID := range m.workers[workerAddr].ActiveTasks {
+			if tID == task.ID {
+				already = true
+				break
+			}
+		}
+		if !already {
+			m.workers[workerAddr].ActiveTasks = append(m.workers[workerAddr].ActiveTasks, task.ID)
+		}
 
 		workerIndex++
 	}
@@ -484,7 +504,6 @@ func (m *Master) getAliveWorkers() []string {
 }
 
 // HandleWorkerFailure is called when a node failure is detected
-// HandleWorkerFailure is called when a node failure is detected
 func (m *Master) HandleWorkerFailure(nodeID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -497,14 +516,18 @@ func (m *Master) HandleWorkerFailure(nodeID string) {
 		return
 	}
 
-	failedTasks := workerState.ActiveTasks
+	// Use a set to deduplicate task IDs
+	taskSet := make(map[string]struct{})
+	for _, tID := range workerState.ActiveTasks {
+		taskSet[tID] = struct{}{}
+	}
 	delete(m.workers, nodeID)
 
-	if len(failedTasks) == 0 {
+	if len(taskSet) == 0 {
 		return
 	}
 
-	log.Printf("Rescheduling %d tasks from failed worker %s", len(failedTasks), nodeID)
+	log.Printf("Rescheduling %d tasks from failed worker %s", len(taskSet), nodeID)
 
 	aliveWorkers := m.getAliveWorkers()
 	if len(aliveWorkers) == 0 {
@@ -513,7 +536,8 @@ func (m *Master) HandleWorkerFailure(nodeID string) {
 	}
 
 	var tasksToReschedule []*Task
-	for _, taskID := range failedTasks {
+	for taskID := range taskSet {
+		// Find the task in the job list
 		found := false
 		for _, job := range m.jobs {
 			for i := range job.Tasks {
@@ -530,10 +554,10 @@ func (m *Master) HandleWorkerFailure(nodeID string) {
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
-
-	for i, task := range tasksToReschedule {
+	i := 0
+	for _, task := range tasksToReschedule {
 		targetWorker := aliveWorkers[i%len(aliveWorkers)]
-
+		i++
 		if m.workers[targetWorker] == nil {
 			m.workers[targetWorker] = &WorkerState{
 				NodeID:      targetWorker,
