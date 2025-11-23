@@ -19,12 +19,13 @@ type Master struct {
 	controlPort int // Port for worker communication
 
 	// Autoscaling
-	autoscaleEnabled bool
-	inputRate        float64                  // Source input rate (tuples/sec)
-	lowWatermark     float64                  // Low watermark (tuples/sec per task)
-	highWatermark    float64                  // High watermark (tuples/sec per task)
-	stageMetrics     map[string]*StageMetrics // OperatorID -> StageMetrics
-	lastScaleTime    map[string]time.Time     // OperatorID -> last scale time
+	autoscaleEnabled       bool
+	resourceManagerRunning bool                     // Flag to track if RM is running
+	inputRate              float64                  // Source input rate (tuples/sec)
+	lowWatermark           float64                  // Low watermark (tuples/sec per task)
+	highWatermark          float64                  // High watermark (tuples/sec per task)
+	stageMetrics           map[string]*StageMetrics // OperatorID -> StageMetrics
+	lastScaleTime          map[string]time.Time     // OperatorID -> last scale time
 
 	// Leader logging
 	leaderLogger *LeaderLogger
@@ -65,6 +66,13 @@ func (m *Master) EnableAutoscaling(inputRate, lowWatermark, highWatermark float6
 
 	log.Printf("[Master] Autoscaling configured: InputRate=%.2f, LW=%.2f, HW=%.2f",
 		inputRate, lowWatermark, highWatermark)
+
+	// Start resource manager if not already running
+	if !m.resourceManagerRunning {
+		m.resourceManagerRunning = true
+		go m.resourceManager()
+		log.Println("[Master] Resource Manager started via EnableAutoscaling")
+	}
 }
 
 // resourceManager monitors task loads and triggers autoscaling
@@ -301,12 +309,21 @@ func (m *Master) UpdateTaskMetrics(metrics *TaskMetrics) {
 		m.stageMetrics[operatorID] = &StageMetrics{
 			OperatorID: operatorID,
 			TaskCount:  0,
+			TaskRates:  make(map[string]float64),
 		}
+	} else if m.stageMetrics[operatorID].TaskRates == nil {
+		m.stageMetrics[operatorID].TaskRates = make(map[string]float64)
 	}
 
-	// For simplicity, just track the total rate across all reporting tasks
-	// In a real system, you'd maintain per-task metrics and aggregate
-	m.stageMetrics[operatorID].TotalInputRate = metrics.InputRate
+	// Update rate for this task
+	m.stageMetrics[operatorID].TaskRates[metrics.TaskID] = metrics.InputRate
+
+	// Recalculate total rate
+	var totalRate float64
+	for _, rate := range m.stageMetrics[operatorID].TaskRates {
+		totalRate += rate
+	}
+	m.stageMetrics[operatorID].TotalInputRate = totalRate
 }
 
 // SubmitJob accepts a new job and schedules it

@@ -104,7 +104,8 @@ type StageMetrics struct {
 	OperatorID     string
 	TotalInputRate float64
 	TaskCount      int
-	AvgInputRate   float64 // Average input rate per task
+	AvgInputRate   float64            // Average input rate per task
+	TaskRates      map[string]float64 // Map of TaskID -> InputRate
 }
 
 // TaskInfo contains information about a task for list_tasks command

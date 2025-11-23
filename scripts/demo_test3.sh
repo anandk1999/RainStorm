@@ -24,50 +24,58 @@ echo "Low Watermark: $LOW_WATERMARK tuples/sec"
 echo "High Watermark: $HIGH_WATERMARK tuples/sec"
 echo "========================================="
 
-# Upload dataset to HyDFS
-echo "[1] Uploading dataset2.csv to HyDFS..."
-./mp4-node put dataset2.csv dataset2.csv
+# Upload dataset to HyDFS via introducer
+INTRODUCER="fa25-cs425-0201.cs.illinois.edu"
+DATASET="dataset2.csv"
+
+echo "[1] Uploading $DATASET to HyDFS..."
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd create $DATASET $DATASET"
 if [ $? -ne 0 ]; then
-    echo "ERROR: Failed to upload dataset2.csv"
+    echo "ERROR: Failed to upload $DATASET"
     exit 1
 fi
 echo "✓ Dataset uploaded"
 
-# Create job configuration with autoscaling enabled
+# Create job with autoscaling enabled
+# Stage 1: filter by pattern, Stage 2: transform (extract fields 1-3)
+# Command format matches demo_test2 (rainstorm localhost:18080 ...)
 echo "[2] Creating Filter & Transform job with autoscaling..."
-# Stage 1: Filter by pattern
-# Stage 2: Transform (extract fields 1-3)
-# Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
-./mp4-node rainstorm 2 2 filter "$PATTERN" transform_fields "1,2,3" dataset2.csv output3.txt 1 1 $INPUT_RATE $LOW_WATERMARK $HIGH_WATERMARK
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 2 \
+    filter \"pattern=$PATTERN\" transform_fields \"1,2,3\" $DATASET output3.txt 1 1 $INPUT_RATE $LOW_WATERMARK $HIGH_WATERMARK"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start RainStorm job"
     exit 1
 fi
 echo "✓ Job started with autoscaling enabled"
 
-# Monitor autoscaling behavior
+# Monitor autoscaling behavior (every 5 seconds for 60 seconds)
 echo "[3] Monitoring autoscaling (every 5 seconds for 60 seconds)..."
 for i in {1..12}; do
     ELAPSED=$((i * 5))
     echo "--- At $ELAPSED seconds ---"
-    TASK_LIST=$(curl -s http://localhost:18080/rainstorm/list_tasks)
-    TASK_COUNT=$(echo "$TASK_LIST" | jq '.tasks | length')
-    echo "Active tasks: $TASK_COUNT"
-    echo "$TASK_LIST" | jq -r '.tasks[] | "\(.task_id) on \(.vm) (PID \(.pid))"'
+    TASK_LIST=$(ssh saik2@$INTRODUCER "curl -s http://localhost:18080/rainstorm/list_tasks")
+    if [ -z "$TASK_LIST" ] || [ "$TASK_LIST" = "null" ]; then
+        echo "No task info returned"
+    else
+        TASK_COUNT=$(echo "$TASK_LIST" | jq 'length')
+        echo "Active tasks: $TASK_COUNT"
+        echo "$TASK_LIST" | jq -r '.[] | "\(.task_id) on \(.vm) (PID \(.pid))"'
+    fi
     sleep 5
 done
 
-# Wait for job to complete
+# Wait a bit for job to finish
 echo "[4] Waiting for job to complete (additional 30 seconds)..."
 sleep 30
 
 # Download result
 echo "[5] Downloading results from HyDFS..."
-./mp4-node get output3.txt output3_result.txt
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output3.txt output3_result.txt"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to download results"
     exit 1
 fi
+scp saik2@$INTRODUCER:mp4-g02/output3_result.txt .
 echo "✓ Results downloaded to output3_result.txt"
 
 # Display sample results
@@ -84,14 +92,7 @@ echo "   Expected: Filtered rows with only 3 fields (columns 1-3)"
 
 # Check autoscaling logs
 echo "[8] Checking autoscaling activity in leader logs..."
-LEADER_LOG=$(ls -t rainstorm_logs/leader_*.log 2>/dev/null | head -1)
-if [ -n "$LEADER_LOG" ]; then
-    echo "Leader log: $LEADER_LOG"
-    echo "Autoscale events:"
-    grep "AUTOSCALE" "$LEADER_LOG" | tail -10
-else
-    echo "No leader log found"
-fi
+ssh saik2@$INTRODUCER "cd mp4-g02 && grep 'AUTOSCALE' \$(ls -t rainstorm_logs/leader_*.log 2>/dev/null | head -1) 2>/dev/null | tail -10" || echo "No leader log found or no autoscale events"
 
 echo ""
 echo "✓ Test 3 completed successfully!"
