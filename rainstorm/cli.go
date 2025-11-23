@@ -54,7 +54,15 @@ func ParseRainStormCLI(args []string) (*RainStormCLI, error) {
 
 	// Parse operators
 	// Each operator has: <op_exe> <op_args>
-	// op_args is a comma-separated list of key=value pairs
+	// op_args can be in key=value format OR a single positional argument
+	// The tricky part: we need to know when we've consumed all operator specs
+	// and reached the fixed trailing args (src, dest, flags, numbers)
+	//
+	// Strategy: After we parse the operator executable, check the NEXT arg.
+	// - If it contains "=", it's definitely an operator arg in key=value format
+	// - If it looks like one of the NEXT operator names (for multi-stage), skip it
+	// - If we've processed all Nstages operators, it's a fixed arg
+	// - Otherwise, treat it as a positional operator arg
 	idx := 2
 	for i := 0; i < nstages; i++ {
 		if idx >= len(args) {
@@ -67,55 +75,53 @@ func ParseRainStormCLI(args []string) (*RainStormCLI, error) {
 		}
 		idx++
 
-		// Parse optional arguments (next arg if it doesn't look like a control arg)
-		// Control args are: src file, dest file, 1/0 flags, and numbers
-		// We need to consume operator args until we hit something that looks like a filepath or number
+		// Check if next arg is an operator argument (not the next operator or fixed arg)
 		if idx < len(args) {
-			arg := args[idx]
-			// Check if this looks like one of the fixed args that come after operators
-			// The fixed args are: src, dest, exactly_once(0/1), autoscale(0/1), rate(number), lw(number), hw(number)
-			// If it's a number (0-9 start) or looks like a filename with extension, skip it
-			isFixedArg := false
-			if len(arg) > 0 {
-				// Check if starts with digit (could be rate, watermark, or flag)
-				if arg[0] >= '0' && arg[0] <= '9' {
-					isFixedArg = true
-				}
-				// Check if has file extension (src/dest files)
-				if strings.Contains(arg, ".") {
-					isFixedArg = true
-				}
-			}
+			nextArg := args[idx]
 
-			if !isFixedArg {
-				argStr := arg
-
-				// Check if it's in key=value format
-				if strings.Contains(argStr, "=") {
-					// Parse key=value pairs separated by commas
-					argPairs := strings.Split(argStr, ",")
-					for _, pair := range argPairs {
-						if pair == "" {
-							continue
-						}
-						parts := strings.SplitN(pair, "=", 2)
-						if len(parts) == 2 {
-							opConfig.Args[parts[0]] = parts[1]
-						}
+			// Definitely an operator arg if it contains "="
+			if strings.Contains(nextArg, "=") {
+				// Parse key=value pairs
+				argPairs := strings.Split(nextArg, ",")
+				for _, pair := range argPairs {
+					if pair == "" {
+						continue
 					}
-				} else {
-					// Handle positional arguments based on operator type
-					switch opConfig.Executable {
-					case "filter":
-						opConfig.Args["pattern"] = argStr
-					case "aggregate_by_key":
-						opConfig.Args["column"] = argStr
-					default:
-						// For unknown operators, treat as a generic "arg" parameter
-						opConfig.Args["arg"] = argStr
+					parts := strings.SplitN(pair, "=", 2)
+					if len(parts) == 2 {
+						opConfig.Args[parts[0]] = parts[1]
 					}
 				}
 				idx++
+			} else if i < nstages-1 {
+				// Not the last operator - consume as positional arg
+				// (next operator name will come after this)
+				switch opConfig.Executable {
+				case "filter":
+					opConfig.Args["pattern"] = nextArg
+				case "aggregate_by_key":
+					opConfig.Args["column"] = nextArg
+				default:
+					opConfig.Args["arg"] = nextArg
+				}
+				idx++
+			} else {
+				// Last operator - check if this could be an arg or if it's the src file
+				// If it has a "." it's likely a filename (src file)
+				// Otherwise it's likely an operator arg
+				if !strings.Contains(nextArg, ".") {
+					// Treat as operator arg
+					switch opConfig.Executable {
+					case "filter":
+						opConfig.Args["pattern"] = nextArg
+					case "aggregate_by_key":
+						opConfig.Args["column"] = nextArg
+					default:
+						opConfig.Args["arg"] = nextArg
+					}
+					idx++
+				}
+				// else: leave it for the fixed args
 			}
 		}
 
