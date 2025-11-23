@@ -16,8 +16,10 @@ type Server struct {
 }
 
 func NewServer(nodeID utils.NodeID, membership *utils.MembershipList, hyDFS *hydfs.Server) *Server {
-	// Worker address should use control port (membership port + 10000)
-	workerAddr := fmt.Sprintf("%s:%d", nodeID.IP, nodeID.Port+10000)
+	// All nodes in the cluster use the same control port (typically 18080)
+	// This is set via -control-port flag when starting the cluster
+	controlPort := 18080 // Default control port
+	workerAddr := fmt.Sprintf("%s:%d", nodeID.IP, controlPort)
 	return &Server{
 		Master: NewMaster(membership),
 		Worker: NewWorker(workerAddr, hyDFS),

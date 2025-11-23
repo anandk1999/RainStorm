@@ -450,14 +450,14 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 }
 
 func (m *Master) getAliveWorkers() []string {
-	// Return worker addresses using control port for HTTP communication
+	// All workers use the same control port (18080 by default)
+	// regardless of their membership port
 	var alive []string
 	members := m.membership.GetAllMembers()
 	for _, member := range members {
 		if member.Status == utils.Alive {
-			// Convert membership port to control port
-			// Control port = membership port + 10000
-			workerAddr := fmt.Sprintf("%s:%d", member.ID.IP, member.ID.Port+10000)
+			// Use the master's control port for all workers
+			workerAddr := fmt.Sprintf("%s:%d", member.ID.IP, m.controlPort)
 			alive = append(alive, workerAddr)
 		}
 	}
