@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // OperatorFunc represents a stream processing operator function
@@ -98,8 +99,11 @@ func WordCountOperator(input *Tuple, emit func(*Tuple), config map[string]string
 // WriteOutputOperator writes tuples to a HyDFS file
 // Uses a mutex to ensure thread-safe access to the word count state
 var (
-	wordCountState = make(map[string]int)
-	wordCountMu    sync.Mutex
+	wordCountState  = make(map[string]int)
+	wordCountMu     sync.Mutex
+	flushTimer      *time.Timer
+	flushTimerMu    sync.Mutex
+	flushOutputFile string
 )
 
 func WriteOutputOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
@@ -113,6 +117,9 @@ func WriteOutputOperator(input *Tuple, emit func(*Tuple), config map[string]stri
 		return
 	}
 
+	// Store output file for flush
+	flushOutputFile = outputFile
+
 	// Aggregate counts in memory
 	wordCountMu.Lock()
 	word := input.Key
@@ -122,9 +129,18 @@ func WriteOutputOperator(input *Tuple, emit func(*Tuple), config map[string]stri
 
 	log.Printf("[Operator] write_output: %s -> %d", word, currentCount)
 
-	// For now, we'll aggregate in memory and write periodically
-	// In a production system, you'd implement windowing/batching
-	// For this demo, we'll write the final state when the task completes
+	// Set up a timer to flush if no more tuples arrive for 2 seconds
+	flushTimerMu.Lock()
+	if flushTimer != nil {
+		flushTimer.Stop()
+	}
+	flushTimer = time.AfterFunc(2*time.Second, func() {
+		log.Printf("[Operator] write_output: flushing after 2s timeout")
+		if err := FlushWordCounts(flushOutputFile); err != nil {
+			log.Printf("[Operator] write_output: flush error: %v", err)
+		}
+	})
+	flushTimerMu.Unlock()
 }
 
 // FlushWordCounts writes the aggregated word counts to HyDFS

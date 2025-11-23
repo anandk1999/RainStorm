@@ -8,6 +8,7 @@ import (
 	"mp3-g02/utils"
 	"net/http"
 	"sync"
+	"time"
 )
 
 type Master struct {
@@ -117,6 +118,11 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 	}
 
 	log.Printf("Successfully assigned %d tasks for job %s", len(job.Tasks), job.ID)
+
+	// Give tasks a moment to initialize before they start processing
+	// This prevents race conditions where sink tasks aren't ready when source starts emitting
+	time.Sleep(500 * time.Millisecond)
+
 	return nil
 }
 
