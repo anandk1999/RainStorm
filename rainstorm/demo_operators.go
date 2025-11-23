@@ -17,11 +17,15 @@ import (
 
 // CSVSourceOperator reads CSV file from HyDFS or local filesystem and emits tuples at specified rate
 func CSVSourceOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
+	// DEBUG: Log the config we receive
+	log.Printf("[Operator] csv_source: Starting with config: %+v", config)
+
 	inputFile := config["input_file"]
 	if inputFile == "" {
 		log.Printf("[Operator] csv_source: missing input_file config")
 		return
 	}
+	log.Printf("[Operator] csv_source: input_file=%s", inputFile)
 
 	// Get input rate (tuples/sec)
 	inputRate := 100.0 // Default
@@ -50,7 +54,9 @@ func CSVSourceOperator(input *Tuple, emit func(*Tuple), config map[string]string
 		if port == "" {
 			port = "18080" // Default
 		}
-		resp, err := http.Get(fmt.Sprintf("http://localhost:%s/get?hydfsfile=%s", port, inputFile))
+		url := fmt.Sprintf("http://localhost:%s/get?hydfsfile=%s", port, inputFile)
+		log.Printf("[Operator] csv_source: Fetching from HyDFS: %s", url)
+		resp, err := http.Get(url)
 		if err != nil {
 			log.Printf("[Operator] csv_source: failed to read %s from HyDFS: %v", inputFile, err)
 			return
@@ -131,7 +137,7 @@ func IdentityOperator(input *Tuple, emit func(*Tuple), config map[string]string)
 	emit(tuple)
 }
 
-// FilterOperator accepts lines containing a specified pattern
+// FilterOperator filters tuples based on a pattern and optionally sets the key based on a column
 func FilterOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
 	if input == nil {
 		return
@@ -143,16 +149,32 @@ func FilterOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
 		return
 	}
 
-	// Check if line contains the pattern
 	if strings.Contains(input.Value, pattern) {
-		tuple := &Tuple{
-			ID:    fmt.Sprintf("filter-%s", input.ID),
-			Key:   input.Key,
-			Value: input.Value,
+		// Check if we need to re-key the tuple based on a column
+		if colStr, ok := config["key_column"]; ok && colStr != "" {
+			var column int
+			if _, err := fmt.Sscanf(colStr, "%d", &column); err == nil {
+				// Parse CSV line to extract key
+				reader := csv.NewReader(strings.NewReader(input.Value))
+				fields, err := reader.Read()
+				if err == nil && column > 0 && column <= len(fields) {
+					// Create new tuple with extracted key
+					newTuple := &Tuple{
+						ID:       input.ID, // Keep same ID? Or new? Keep same for tracking.
+						Key:      fields[column-1],
+						Value:    input.Value,
+						SourceID: input.SourceID,
+						TaskID:   input.TaskID,
+					}
+					log.Printf("[Operator] filter: accepted tuple %s (matches '%s'), re-keyed to '%s'", input.ID, pattern, newTuple.Key)
+					emit(newTuple)
+					return
+				}
+			}
 		}
-
+		// Default: emit input tuple as is if no re-keying or re-keying failed
 		log.Printf("[Operator] filter: accepted tuple %s (matches '%s')", input.ID, pattern)
-		emit(tuple)
+		emit(input)
 	} else {
 		log.Printf("[Operator] filter: rejected tuple %s (no match for '%s')", input.ID, pattern)
 	}
@@ -310,7 +332,9 @@ func FlushAggregateResults(outputFile string) error {
 
 	log.Printf("[Operator] aggregate: flushed %d keys to %s", len(aggregateState), outputFile)
 
-	// Don't clear state - accumulate across flushes
+	// Clear state after flushing to prevent duplicate entries
+	aggregateState = make(map[string]int)
+
 	return nil
 }
 

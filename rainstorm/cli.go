@@ -228,6 +228,13 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 				taskConfig[k] = v
 			}
 
+			// For the last stage, add output_file and control_port so operators like
+			// aggregate_by_key can write their results directly to HyDFS
+			if stageIdx == cli.Nstages-1 {
+				taskConfig["output_file"] = cli.HyDFSDestFilename
+				taskConfig["control_port"] = "18080"
+			}
+
 			task := Task{
 				ID:           fmt.Sprintf("task-stage%d-%d", stageIdx+1, taskIdx+1),
 				OperatorID:   opID,

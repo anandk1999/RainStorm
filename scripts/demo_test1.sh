@@ -21,10 +21,11 @@ echo "Dataset: dataset1.csv (3001 lines)"
 echo "========================================="
 
 INTRODUCER="fa25-cs425-0201.cs.illinois.edu"
+DATASET="dataset1.csv"
 
 # Upload dataset to HyDFS
 echo "[1] Uploading dataset1.csv to HyDFS..."
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node put dataset1.csv dataset1.csv"
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd create $DATASET $DATASET"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to upload dataset1.csv"
     exit 1
@@ -36,7 +37,7 @@ echo "[2] Creating Filter & Count job..."
 # Stage 1: Filter by pattern
 # Stage 2: Aggregate by column N (count)
 # Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"$PATTERN\" aggregate_by_key \"$COLUMN\" dataset1.csv output1.txt 1 0 100 5 10"
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output1.txt 1 0 100 5 10"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start RainStorm job"
     exit 1
