@@ -20,9 +20,11 @@ echo "Column: $COLUMN"
 echo "Dataset: dataset1.csv (3001 lines)"
 echo "========================================="
 
+INTRODUCER="fa25-cs425-0201.cs.illinois.edu"
+
 # Upload dataset to HyDFS
 echo "[1] Uploading dataset1.csv to HyDFS..."
-./mp4-node put dataset1.csv dataset1.csv
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node put dataset1.csv dataset1.csv"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to upload dataset1.csv"
     exit 1
@@ -34,24 +36,25 @@ echo "[2] Creating Filter & Count job..."
 # Stage 1: Filter by pattern
 # Stage 2: Aggregate by column N (count)
 # Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
-./mp4-node rainstorm 2 3 filter "$PATTERN" aggregate_by_key "$COLUMN" dataset1.csv output1.txt 1 0 100 5 10
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"$PATTERN\" aggregate_by_key \"$COLUMN\" dataset1.csv output1.txt 1 0 100 5 10"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start RainStorm job"
     exit 1
 fi
 echo "✓ Job started"
 
-# Wait for job to process (dataset has 3001 lines, at 100 tuples/sec = ~30 seconds)
-echo "[3] Waiting for job to complete (45 seconds)..."
-sleep 45
+# Wait for job to process (dataset has 3001 lines, at 100 tuples/sec = ~30 seconds + 2s flush)
+echo "[3] Waiting for job to complete (60 seconds)..."
+sleep 60
 
 # Download result
 echo "[4] Downloading results from HyDFS..."
-./mp4-node get output1.txt output1_result.txt
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output1.txt output1_result.txt"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to download results"
     exit 1
 fi
+scp saik2@$INTRODUCER:mp4-g02/output1_result.txt .
 echo "✓ Results downloaded to output1_result.txt"
 
 # Display results

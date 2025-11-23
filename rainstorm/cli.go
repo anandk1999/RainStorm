@@ -68,35 +68,55 @@ func ParseRainStormCLI(args []string) (*RainStormCLI, error) {
 		idx++
 
 		// Parse optional arguments (next arg if it doesn't look like a control arg)
-		if idx < len(args) && !isControlArg(args[idx]) {
-			argStr := args[idx]
-
-			// Check if it's in key=value format
-			if strings.Contains(argStr, "=") {
-				// Parse key=value pairs separated by commas
-				argPairs := strings.Split(argStr, ",")
-				for _, pair := range argPairs {
-					if pair == "" {
-						continue
-					}
-					parts := strings.SplitN(pair, "=", 2)
-					if len(parts) == 2 {
-						opConfig.Args[parts[0]] = parts[1]
-					}
+		// Control args are: src file, dest file, 1/0 flags, and numbers
+		// We need to consume operator args until we hit something that looks like a filepath or number
+		if idx < len(args) {
+			arg := args[idx]
+			// Check if this looks like one of the fixed args that come after operators
+			// The fixed args are: src, dest, exactly_once(0/1), autoscale(0/1), rate(number), lw(number), hw(number)
+			// If it's a number (0-9 start) or looks like a filename with extension, skip it
+			isFixedArg := false
+			if len(arg) > 0 {
+				// Check if starts with digit (could be rate, watermark, or flag)
+				if arg[0] >= '0' && arg[0] <= '9' {
+					isFixedArg = true
 				}
-			} else {
-				// Handle positional arguments based on operator type
-				switch opConfig.Executable {
-				case "filter":
-					opConfig.Args["pattern"] = argStr
-				case "aggregate_by_key":
-					opConfig.Args["column"] = argStr
-				default:
-					// For unknown operators, treat as a generic "arg" parameter
-					opConfig.Args["arg"] = argStr
+				// Check if has file extension (src/dest files)
+				if strings.Contains(arg, ".") {
+					isFixedArg = true
 				}
 			}
-			idx++
+
+			if !isFixedArg {
+				argStr := arg
+
+				// Check if it's in key=value format
+				if strings.Contains(argStr, "=") {
+					// Parse key=value pairs separated by commas
+					argPairs := strings.Split(argStr, ",")
+					for _, pair := range argPairs {
+						if pair == "" {
+							continue
+						}
+						parts := strings.SplitN(pair, "=", 2)
+						if len(parts) == 2 {
+							opConfig.Args[parts[0]] = parts[1]
+						}
+					}
+				} else {
+					// Handle positional arguments based on operator type
+					switch opConfig.Executable {
+					case "filter":
+						opConfig.Args["pattern"] = argStr
+					case "aggregate_by_key":
+						opConfig.Args["column"] = argStr
+					default:
+						// For unknown operators, treat as a generic "arg" parameter
+						opConfig.Args["arg"] = argStr
+					}
+				}
+				idx++
+			}
 		}
 
 		cli.Operators = append(cli.Operators, opConfig)
