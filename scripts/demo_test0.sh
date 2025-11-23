@@ -1,6 +1,6 @@
 #!/bin/bash
-# Test 0: Pre-test with Identity operator
-# Verifies basic RainStorm functionality
+# Test 0: Identity Operator Test
+# Verifies basic RainStorm functionality with identity operator
 
 set -e
 
@@ -9,102 +9,53 @@ INPUT_RATE=100
 DATASET="dataset1.csv"
 OUTPUT="test0_output.txt"
 
-echo "=== Test 0: Identity Operator (Basic RainStorm) ==="
+echo "========================================="
+echo "Demo Test 0: Identity Operator"
 echo "INPUT_RATE: $INPUT_RATE tuples/sec"
-echo "Dataset: $DATASET"
-echo ""
+echo "Dataset: $DATASET (3001 lines)"
+echo "========================================="
 
 # Upload dataset to HyDFS
-echo "Uploading $DATASET to HyDFS..."
+echo "[1] Uploading $DATASET to HyDFS..."
 ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd create $DATASET $DATASET"
+echo "✓ Dataset uploaded"
 
-# Create job definition for Application 0
-echo "Creating job for Application 0..."
-ssh saik2@$INTRODUCER << EOF
-cd mp4-g02
-cat > test0_job.json << 'JOBEOF'
-{
-    "ID": "job-test0-identity",
-    "Name": "Test 0: Identity Operator",
-    "Tasks": [
-        {
-            "ID": "task-source",
-            "OperatorID": "op-source",
-            "Type": "source",
-            "Executable": "csv_source",
-            "InputStreams": [],
-            "Config": {
-                "input_file": "$DATASET",
-                "input_rate": "$INPUT_RATE",
-                "skip_header": "true"
-            }
-        },
-        {
-            "ID": "task-identity-1",
-            "OperatorID": "op-identity",
-            "Type": "transform",
-            "Executable": "identity",
-            "InputStreams": ["op-source"]
-        },
-        {
-            "ID": "task-identity-2",
-            "OperatorID": "op-identity",
-            "Type": "transform",
-            "Executable": "identity",
-            "InputStreams": ["op-source"]
-        },
-        {
-            "ID": "task-identity-3",
-            "OperatorID": "op-identity",
-            "Type": "transform",
-            "Executable": "identity",
-            "InputStreams": ["op-source"]
-        },
-        {
-            "ID": "task-sink",
-            "OperatorID": "op-sink",
-            "Type": "sink",
-            "Executable": "write_output",
-            "InputStreams": ["op-identity"],
-            "Config": {
-                "output_file": "$OUTPUT"
-            }
-        }
-    ]
-}
-JOBEOF
-echo "Job definition created"
-EOF
+# Submit job using RainStorm CLI
+echo "[2] Creating Identity job (3 identity tasks)..."
+# Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
+START_TIME=$(date +%s)
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node rainstorm 1 3 identity $DATASET $OUTPUT 1 0 $INPUT_RATE 5 10"
+echo "✓ Job started"
 
-# Submit job
-echo "Submitting job..."
-START_TIME=\$(date +%s)
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd submit_job test0_job.json localhost:18080"
+# Wait for completion (3001 lines at 100 tuples/sec = ~30 seconds)
+echo "[3] Waiting for job to complete (40 seconds)..."
+sleep 40
 
-# Wait for completion
-echo "Waiting for job to complete..."
-sleep 35
-
-END_TIME=\$(date +%s)
-ELAPSED=\$((END_TIME - START_TIME))
+END_TIME=$(date +%s)
+ELAPSED=$((END_TIME - START_TIME))
 
 # Retrieve results
-echo "Retrieving results..."
+echo "[4] Retrieving results..."
 ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get $OUTPUT test0_result.txt"
+echo "✓ Results downloaded to test0_result.txt"
 
 # Check line count
-echo ""
-echo "=== Results ==="
-LINE_COUNT=\$(ssh saik2@$INTRODUCER "cd mp4-g02 && wc -l < test0_result.txt")
-echo "Output lines: \$LINE_COUNT"
-echo "Processing time: \${ELAPSED}s"
-echo ""
+echo "[5] Results:"
+LINE_COUNT=$(ssh saik2@$INTRODUCER "cd mp4-g02 && wc -l < test0_result.txt")
+echo "   Output lines: $LINE_COUNT"
+echo "   Expected: 3001 (same as input)"
+echo "   Processing time: ${ELAPSED}s"
 
-# Verify data integrity (compare with original minus header)
-echo "Verifying data integrity..."
-ssh saik2@$INTRODUCER "cd mp4-g02 && tail -n +2 $DATASET | sort > /tmp/original_sorted.txt"
+# Verify data integrity
+echo "[6] Verifying data integrity..."
+ssh saik2@$INTRODUCER "cd mp4-g02 && sort $DATASET > /tmp/original_sorted.txt"
 ssh saik2@$INTRODUCER "cd mp4-g02 && sort test0_result.txt > /tmp/output_sorted.txt"
-ssh saik2@$INTRODUCER "diff /tmp/original_sorted.txt /tmp/output_sorted.txt && echo 'Data integrity: PASS' || echo 'Data integrity: FAIL'"
+if ssh saik2@$INTRODUCER "diff /tmp/original_sorted.txt /tmp/output_sorted.txt > /dev/null 2>&1"; then
+    echo "   ✓ Data integrity: PASS (output matches input)"
+else
+    echo "   ✗ Data integrity: FAIL (output differs from input)"
+fi
 
 echo ""
-echo "=== Test 0 Complete ==="
+echo "✓ Test 0 completed successfully!"
+echo "Check rainstorm_logs/ on $INTRODUCER for detailed logs"

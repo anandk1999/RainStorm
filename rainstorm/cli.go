@@ -147,47 +147,39 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 		Tasks: []Task{},
 	}
 
-	// Create source task
+	// Create source task (csv_source is always the source, operators are the stages)
 	sourceConfig := map[string]string{
 		"input_file":  cli.HyDFSSrcDirectory,
 		"input_rate":  fmt.Sprintf("%.2f", cli.InputRate),
 		"skip_header": "true",
 	}
 
-	// Add args from first operator if it's the source
-	if len(cli.Operators) > 0 {
-		for k, v := range cli.Operators[0].Args {
-			sourceConfig[k] = v
-		}
-	}
-
 	sourceTask := Task{
 		ID:           "task-source",
 		OperatorID:   "op-source",
-		Type:         "source",
+		Type:         OpSource,
 		Executable:   "csv_source",
 		InputStreams: []string{},
 		Config:       sourceConfig,
 	}
 	job.Tasks = append(job.Tasks, sourceTask)
 
-	// Create intermediate stage tasks
-	for stageIdx := 1; stageIdx < cli.Nstages; stageIdx++ {
+	// Create stage tasks for each operator
+	for stageIdx := 0; stageIdx < cli.Nstages; stageIdx++ {
 		opConfig := cli.Operators[stageIdx]
-		opID := fmt.Sprintf("op-stage%d", stageIdx)
+		opID := fmt.Sprintf("op-stage%d", stageIdx+1)
 
 		// Determine input stream (previous stage)
 		var inputStream string
-		if stageIdx == 1 {
+		if stageIdx == 0 {
 			inputStream = "op-source"
 		} else {
-			inputStream = fmt.Sprintf("op-stage%d", stageIdx-1)
+			inputStream = fmt.Sprintf("op-stage%d", stageIdx)
 		}
 
 		// Create multiple tasks for this stage
 		for taskIdx := 0; taskIdx < cli.NtasksPerStage; taskIdx++ {
 			taskConfig := make(map[string]string)
-			taskConfig["output_file"] = cli.HyDFSDestFilename
 
 			// Copy operator args
 			for k, v := range opConfig.Args {
@@ -195,9 +187,9 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 			}
 
 			task := Task{
-				ID:           fmt.Sprintf("task-stage%d-%d", stageIdx, taskIdx+1),
+				ID:           fmt.Sprintf("task-stage%d-%d", stageIdx+1, taskIdx+1),
 				OperatorID:   opID,
-				Type:         "transform",
+				Type:         OpTransform,
 				Executable:   opConfig.Executable,
 				InputStreams: []string{inputStream},
 				Config:       taskConfig,
@@ -207,17 +199,12 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 	}
 
 	// Create sink task (write_output)
-	var sinkInputStream string
-	if cli.Nstages == 1 {
-		sinkInputStream = "op-source"
-	} else {
-		sinkInputStream = fmt.Sprintf("op-stage%d", cli.Nstages-1)
-	}
+	sinkInputStream := fmt.Sprintf("op-stage%d", cli.Nstages)
 
 	sinkTask := Task{
 		ID:           "task-sink",
 		OperatorID:   "op-sink",
-		Type:         "sink",
+		Type:         OpSink,
 		Executable:   "write_output",
 		InputStreams: []string{sinkInputStream},
 		Config: map[string]string{
