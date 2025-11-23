@@ -162,7 +162,7 @@ func FlushWordCounts(outputFile string) error {
 	// Write to HyDFS via multipart form
 	// For append, we use the /append endpoint
 	resp, err := http.Post(
-		fmt.Sprintf("http://localhost:18080/create?hydfsfile=%s", outputFile),
+		fmt.Sprintf("http://localhost:18080/append?hydfsfile=%s", outputFile),
 		"application/octet-stream",
 		bytes.NewReader(output.Bytes()),
 	)
