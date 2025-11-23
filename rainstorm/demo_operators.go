@@ -245,11 +245,12 @@ func AggregateByKeyOperator(input *Tuple, emit func(*Tuple), config map[string]s
 
 	// Set up flush timer (2 seconds after last tuple)
 	aggregateTimerMu.Lock()
+	// Reset timer
 	if aggregateTimer != nil {
 		aggregateTimer.Stop()
 	}
-	aggregateTimer = time.AfterFunc(2*time.Second, func() {
-		log.Printf("[Operator] aggregate: flushing after 2s timeout")
+	aggregateTimer = time.AfterFunc(20*time.Second, func() {
+		log.Printf("[Operator] aggregate: flushing after 20s timeout")
 		if err := FlushAggregateResults(aggregateOutput); err != nil {
 			log.Printf("[Operator] aggregate: flush error: %v", err)
 		}
@@ -332,9 +333,7 @@ func FlushAggregateResults(outputFile string) error {
 
 	log.Printf("[Operator] aggregate: flushed %d keys to %s", len(aggregateState), outputFile)
 
-	// Clear state after flushing to prevent duplicate entries
-	aggregateState = make(map[string]int)
-
+	// Don't clear state - accumulate across flushes
 	return nil
 }
 

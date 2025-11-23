@@ -58,18 +58,21 @@ fi
 scp saik2@$INTRODUCER:mp4-g02/output1_result.txt .
 echo "✓ Results downloaded to output1_result.txt"
 
-# Display results
-echo "[5] Results:"
+# Display results (aggregated)
+echo "[5] Results (Aggregated):"
 echo "----------------------------------------"
-cat output1_result.txt
+# Sort by key, then by count (descending) to get the latest cumulative count if multiple flushes occurred
+# Then use awk to print only the first occurrence of each key
+sort -t, -k1,1 -k2,2nr output1_result.txt | awk -F, '!seen[$1]++' > output1_final.txt
+cat output1_final.txt
 echo "----------------------------------------"
 
 # Verify data integrity
-LINE_COUNT=$(wc -l < output1_result.txt)
+LINE_COUNT=$(wc -l < output1_final.txt)
 echo "[6] Verification:"
 echo "   Output lines: $LINE_COUNT"
 echo "   Expected: Counts grouped by column $COLUMN for rows matching '$PATTERN'"
 
 echo ""
 echo "✓ Test 1 completed successfully!"
-echo "Check output1_result.txt for detailed results"
+echo "Check output1_final.txt for detailed results"
