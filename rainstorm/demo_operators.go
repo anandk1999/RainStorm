@@ -88,7 +88,7 @@ func CSVSourceOperator(input *Tuple, emit func(*Tuple), config map[string]string
 			Value: line,
 		}
 
-		log.Printf("[Operator] csv_source: emitting tuple %s", tuple.ID)
+		// log.Printf("[Operator] csv_source: emitting tuple %s", tuple.ID)
 		emit(tuple)
 
 		// Rate limiting
@@ -120,7 +120,7 @@ func IdentityOperator(input *Tuple, emit func(*Tuple), config map[string]string)
 		Value: input.Value,
 	}
 
-	log.Printf("[Operator] identity: passing through tuple %s", input.ID)
+	// log.Printf("[Operator] identity: passing through tuple %s", input.ID)
 	emit(tuple)
 }
 

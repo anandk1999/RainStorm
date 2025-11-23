@@ -257,7 +257,7 @@ func (w *Worker) runTask(task *Task) {
 					}
 				}
 
-				log.Printf("[Worker] Task %s processing tuple: %s", task.ID, tuple.ID)
+				// log.Printf("[Worker] Task %s processing tuple: %s", task.ID, tuple.ID)
 
 				pendingOutputs := make([]string, 0)
 
@@ -451,7 +451,7 @@ func (w *Worker) ProcessTuple(taskID string, tuple *Tuple) {
 		return
 	}
 
-	log.Printf("[Worker] Delivering tuple %s to task %s", tuple.ID, task.ID)
+	// log.Printf("[Worker] Delivering tuple %s to task %s", tuple.ID, task.ID)
 
 	select {
 	case task.InputChannel <- tuple:
