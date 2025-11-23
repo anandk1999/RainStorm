@@ -1,6 +1,7 @@
 package rainstorm
 
 import (
+	"sync"
 	"time"
 )
 
@@ -60,6 +61,11 @@ type Task struct {
 	StartTime     time.Time   `json:"start_time"`
 	RestartedFrom string      `json:"restarted_from"` // Previous task ID if restarted
 	Logger        *TaskLogger `json:"-"`              // Per-task logger
+
+	// Logging
+	LogBuffer   []string     `json:"-"`
+	LogBufferMu sync.Mutex   `json:"-"`
+	LogTicker   *time.Ticker `json:"-"`
 }
 
 // Job represents a complete stream processing topology
@@ -69,6 +75,11 @@ type Job struct {
 	Tasks     []Task
 	StartTime time.Time
 	Status    string
+
+	// Logging
+	LogBuffer   []string
+	LogBufferMu sync.Mutex
+	LogTicker   *time.Ticker
 }
 
 // WorkerState represents the state of a worker node

@@ -73,7 +73,19 @@ func CSVSourceOperator(input *Tuple, emit func(*Tuple), config map[string]string
 	lineNum := 0
 	startTime := time.Now()
 
+	// Rate limiting using Ticker
+	var ticker *time.Ticker
+	if delayBetweenTuples > 0 {
+		ticker = time.NewTicker(delayBetweenTuples)
+		defer ticker.Stop()
+	}
+
 	for scanner.Scan() {
+		// Wait for tick before processing (except first one)
+		if ticker != nil && lineNum > 0 {
+			<-ticker.C
+		}
+
 		line := scanner.Text()
 		lineNum++
 
@@ -90,11 +102,6 @@ func CSVSourceOperator(input *Tuple, emit func(*Tuple), config map[string]string
 
 		// log.Printf("[Operator] csv_source: emitting tuple %s", tuple.ID)
 		emit(tuple)
-
-		// Rate limiting
-		if delayBetweenTuples > 0 {
-			time.Sleep(delayBetweenTuples)
-		}
 	}
 
 	if err := scanner.Err(); err != nil {

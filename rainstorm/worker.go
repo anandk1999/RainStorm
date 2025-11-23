@@ -17,6 +17,15 @@ import (
 	"time"
 )
 
+var workerClient = &http.Client{
+	Timeout: 5 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        100,
+		MaxIdleConnsPerHost: 100,
+		IdleConnTimeout:     90 * time.Second,
+	},
+}
+
 type Worker struct {
 	mu          sync.RWMutex
 	activeTasks map[string]*Task             // Map of TaskID -> Task
@@ -137,8 +146,9 @@ func (w *Worker) StartTask(task *Task) error {
 		task.Logger.LogStart(task.Executable)
 	}
 
-	// Replay log to restore state
-	w.replayLog(task)
+	// Initialize log buffer
+	task.LogBuffer = make([]string, 0, 100)
+	task.LogTicker = time.NewTicker(1 * time.Second)
 
 	// Inject control port for operators to access HyDFS
 	if task.Config == nil {
@@ -157,6 +167,9 @@ func (w *Worker) StartTask(task *Task) error {
 
 	// Launch retransmit loop for unacknowledged tuples
 	go w.retransmitLoop(task)
+
+	// Launch log flusher
+	go w.logFlusher(task)
 
 	return nil
 }
@@ -216,11 +229,15 @@ func (w *Worker) runTask(task *Task) {
 			case ack := <-task.AckChannel:
 				w.mu.Lock()
 				delete(task.UnackedTuples, ack.TupleID)
-				if !task.ProcessedIDs[ack.TupleID] {
+				isNew := !task.ProcessedIDs[ack.TupleID]
+				if isNew {
 					task.ProcessedIDs[ack.TupleID] = true
-					w.logProcessed(task, ack.TupleID)
 				}
 				w.mu.Unlock()
+
+				if isNew {
+					w.logProcessed(task, ack.TupleID)
+				}
 			case <-task.StopChannel:
 				return
 			}
@@ -369,7 +386,7 @@ func (w *Worker) emitTuple(task *Task, tuple *Tuple) {
 			w.mu.RUnlock()
 
 			if targetTask != nil {
-				log.Printf("[Worker] Local delivery: %s -> %s (task %s)", task.OperatorID, downstreamOp, targetTaskID)
+				// log.Printf("[Worker] Local delivery: %s -> %s (task %s)", task.OperatorID, downstreamOp, targetTaskID)
 				select {
 				case targetTask.InputChannel <- tuple:
 					// Success
@@ -381,7 +398,7 @@ func (w *Worker) emitTuple(task *Task, tuple *Tuple) {
 			}
 		} else {
 			// Remote delivery via HTTP
-			log.Printf("[Worker] Remote delivery: %s -> %s (task %s @ %s)", task.OperatorID, downstreamOp, targetTaskID, targetWorkerAddr)
+			// log.Printf("[Worker] Remote delivery: %s -> %s (task %s @ %s)", task.OperatorID, downstreamOp, targetTaskID, targetWorkerAddr)
 			go w.sendTupleRemote(targetWorkerAddr, targetTaskID, tuple)
 		}
 	}
@@ -428,7 +445,7 @@ func (w *Worker) sendTupleRemote(workerAddr string, taskID string, tuple *Tuple)
 	}
 
 	url := fmt.Sprintf("http://%s/tuple?task_id=%s", workerAddr, taskID)
-	resp, err := http.Post(url, "application/json", bytes.NewReader(tupleJSON))
+	resp, err := workerClient.Post(url, "application/json", bytes.NewReader(tupleJSON))
 	if err != nil {
 		log.Printf("[Worker] Failed to send tuple to %s: %v", workerAddr, err)
 		return
@@ -574,8 +591,49 @@ func (w *Worker) retransmitLoop(task *Task) {
 }
 
 func (w *Worker) logProcessed(task *Task, tupleID string) {
+	task.LogBufferMu.Lock()
+	task.LogBuffer = append(task.LogBuffer, tupleID)
+	shouldFlush := len(task.LogBuffer) >= 100
+	task.LogBufferMu.Unlock()
+
+	if shouldFlush {
+		w.flushLogBuffer(task)
+	}
+}
+
+func (w *Worker) logFlusher(task *Task) {
+	for {
+		select {
+		case <-task.LogTicker.C:
+			w.flushLogBuffer(task)
+		case <-task.StopChannel:
+			task.LogTicker.Stop()
+			w.flushLogBuffer(task) // Flush remaining
+			return
+		}
+	}
+}
+
+func (w *Worker) flushLogBuffer(task *Task) {
+	task.LogBufferMu.Lock()
+	if len(task.LogBuffer) == 0 {
+		task.LogBufferMu.Unlock()
+		return
+	}
+
+	// Copy buffer
+	ids := make([]string, len(task.LogBuffer))
+	copy(ids, task.LogBuffer)
+	task.LogBuffer = task.LogBuffer[:0]
+	task.LogBufferMu.Unlock()
+
+	// Create log content
+	var content strings.Builder
+	for _, id := range ids {
+		content.WriteString(fmt.Sprintf("PROCESSED %s\n", id))
+	}
+
 	filename := fmt.Sprintf("log-%s", task.ID)
-	content := fmt.Sprintf("PROCESSED %s\n", tupleID)
 
 	tmpFile, err := os.CreateTemp("", "rainstorm-log-")
 	if err != nil {
@@ -584,7 +642,7 @@ func (w *Worker) logProcessed(task *Task, tupleID string) {
 	}
 	defer os.Remove(tmpFile.Name())
 
-	if _, err := tmpFile.WriteString(content); err != nil {
+	if _, err := tmpFile.WriteString(content.String()); err != nil {
 		log.Printf("[Worker] Failed to write to temp log file: %v", err)
 		tmpFile.Close()
 		return
@@ -635,8 +693,7 @@ func (w *Worker) appendLogRemote(fullURL string, hydfsFilename string, localFile
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := workerClient.Do(req)
 	if err != nil {
 		log.Printf("[Worker] Failed to append log: %v", err)
 		return
@@ -653,7 +710,7 @@ func (w *Worker) replayLog(task *Task) {
 	port := w.hyDFS.ControlPort
 	url := fmt.Sprintf("http://localhost:%d/get?hydfsfile=%s", port, filename)
 
-	resp, err := http.Get(url)
+	resp, err := workerClient.Get(url)
 	if err != nil {
 		// Log might not exist if new task
 		return
