@@ -16,9 +16,11 @@ type Server struct {
 }
 
 func NewServer(nodeID utils.NodeID, membership *utils.MembershipList, hyDFS *hydfs.Server) *Server {
+	// Worker address should use control port (membership port + 10000)
+	workerAddr := fmt.Sprintf("%s:%d", nodeID.IP, nodeID.Port+10000)
 	return &Server{
 		Master: NewMaster(membership),
-		Worker: NewWorker(nodeID.Address(), hyDFS),
+		Worker: NewWorker(workerAddr, hyDFS),
 		NodeID: nodeID,
 		HyDFS:  hyDFS,
 	}
