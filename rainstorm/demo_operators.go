@@ -406,8 +406,24 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
+
+	// If append failed or returned 404 (Not Found), try create
+	shouldTryCreate := false
 	if err != nil {
 		log.Printf("[Operator] simple_sink: append failed: %v", err)
+		shouldTryCreate = true
+	} else {
+		if resp.StatusCode != http.StatusOK {
+			// If not OK, it might be because file doesn't exist
+			// HyDFS returns 400 or 404 usually
+			shouldTryCreate = true
+			body, _ := io.ReadAll(resp.Body)
+			log.Printf("[Operator] simple_sink: append returned status %d: %s. Trying create...", resp.StatusCode, string(body))
+		}
+		resp.Body.Close()
+	}
+
+	if shouldTryCreate {
 		// Try create if append failed (file might not exist)
 		createEndpoint := fmt.Sprintf("http://localhost:%s/hydfs/create", controlPort)
 		req2, _ := http.NewRequest("POST", createEndpoint, bytes.NewReader(bodyBytes))
@@ -418,13 +434,12 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 			return
 		}
 		defer resp2.Body.Close()
-		return
-	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		log.Printf("[Operator] simple_sink: append returned status %d: %s", resp.StatusCode, string(body))
+		if resp2.StatusCode != http.StatusOK {
+			body, _ := io.ReadAll(resp2.Body)
+			log.Printf("[Operator] simple_sink: create returned status %d: %s", resp2.StatusCode, string(body))
+		}
+		return
 	}
 }
 
