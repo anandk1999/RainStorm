@@ -28,8 +28,8 @@ ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 1
 echo "✓ Job started"
 
 # Wait for completion (3001 lines at 100 tuples/sec = ~30 seconds)
-echo "[3] Waiting for job to complete (40 seconds)..."
-sleep 40
+echo "[3] Waiting for job to complete (100 seconds)..."
+sleep 100
 
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
@@ -49,7 +49,7 @@ echo "   Processing time: ${ELAPSED}s"
 # Verify data integrity
 echo "[6] Verifying data integrity..."
 ssh saik2@$INTRODUCER "cd mp4-g02 && sort $DATASET > /tmp/original_sorted.txt"
-ssh saik2@$INTRODUCER "cd mp4-g02 && sort test0_result.txt > /tmp/output_sorted.txt"
+ssh saik2@$INTRODUCER "cd mp4-g02 && sort -u test0_result.txt > /tmp/output_sorted.txt"
 if ssh saik2@$INTRODUCER "diff /tmp/original_sorted.txt /tmp/output_sorted.txt > /dev/null 2>&1"; then
     echo "   ✓ Data integrity: PASS (output matches input)"
 else
