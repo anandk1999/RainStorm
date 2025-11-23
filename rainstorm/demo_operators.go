@@ -340,6 +340,89 @@ func TransformFieldsOperator(input *Tuple, emit func(*Tuple), config map[string]
 	emit(tuple)
 }
 
+// SimpleSinkOperator writes tuples directly to HyDFS without aggregation
+// This is used for identity and other tests where we want raw tuple output
+func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
+	if input == nil {
+		return
+	}
+
+	outputFile := config["output_file"]
+	if outputFile == "" {
+		log.Printf("[Operator] simple_sink: missing output_file config")
+		return
+	}
+
+	controlPort := config["control_port"]
+	if controlPort == "" {
+		controlPort = "18080"
+	}
+
+	// Write tuple value directly to HyDFS
+	// Use append to add this line to the file
+	endpoint := fmt.Sprintf("http://localhost:%s/hydfs/append", controlPort)
+
+	// Create multipart form with the line data
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+
+	// Add the data as a file part
+	part, err := writer.CreateFormFile("file", "data.txt")
+	if err != nil {
+		log.Printf("[Operator] simple_sink: failed to create form file: %v", err)
+		return
+	}
+
+	// Write tuple value plus newline
+	line := input.Value + "\n"
+	if _, err := part.Write([]byte(line)); err != nil {
+		log.Printf("[Operator] simple_sink: failed to write data: %v", err)
+		return
+	}
+
+	// Add filename field
+	if err := writer.WriteField("filename", outputFile); err != nil {
+		log.Printf("[Operator] simple_sink: failed to write filename field: %v", err)
+		return
+	}
+
+	if err := writer.Close(); err != nil {
+		log.Printf("[Operator] simple_sink: failed to close writer: %v", err)
+		return
+	}
+
+	// Send append request
+	req, err := http.NewRequest("POST", endpoint, &buf)
+	if err != nil {
+		log.Printf("[Operator] simple_sink: failed to create request: %v", err)
+		return
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("[Operator] simple_sink: append failed: %v", err)
+		// Try create if append failed (file might not exist)
+		createEndpoint := fmt.Sprintf("http://localhost:%s/hydfs/create", controlPort)
+		req2, _ := http.NewRequest("POST", createEndpoint, bytes.NewBuffer(buf.Bytes()))
+		req2.Header.Set("Content-Type", writer.FormDataContentType())
+		resp2, err2 := client.Do(req2)
+		if err2 != nil {
+			log.Printf("[Operator] simple_sink: create also failed: %v", err2)
+			return
+		}
+		defer resp2.Body.Close()
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		log.Printf("[Operator] simple_sink: append returned status %d: %s", resp.StatusCode, string(body))
+	}
+}
+
 // Register demo operators
 func init() {
 	OperatorRegistry["csv_source"] = CSVSourceOperator
@@ -347,4 +430,5 @@ func init() {
 	OperatorRegistry["filter"] = FilterOperator
 	OperatorRegistry["aggregate_by_key"] = AggregateByKeyOperator
 	OperatorRegistry["transform_fields"] = TransformFieldsOperator
+	OperatorRegistry["simple_sink"] = SimpleSinkOperator
 }

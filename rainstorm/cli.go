@@ -198,14 +198,14 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 		}
 	}
 
-	// Create sink task (write_output)
+	// Create sink task (simple_sink for direct output, not word counting)
 	sinkInputStream := fmt.Sprintf("op-stage%d", cli.Nstages)
 
 	sinkTask := Task{
 		ID:           "task-sink",
 		OperatorID:   "op-sink",
 		Type:         OpSink,
-		Executable:   "write_output",
+		Executable:   "simple_sink",
 		InputStreams: []string{sinkInputStream},
 		Config: map[string]string{
 			"output_file": cli.HyDFSDestFilename,
