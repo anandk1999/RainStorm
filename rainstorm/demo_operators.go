@@ -174,7 +174,15 @@ func FilterOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
 		}
 		// Default: emit input tuple as is if no re-keying or re-keying failed
 		log.Printf("[Operator] filter: accepted tuple %s (matches '%s')", input.ID, pattern)
-		emit(input)
+		
+		// Clone tuple to avoid modifying input tuple which is needed for ACKing
+		newTuple := &Tuple{
+			ID:       input.ID,
+			Key:      input.Key,
+			Value:    input.Value,
+			Metadata: input.Metadata,
+		}
+		emit(newTuple)
 	} else {
 		log.Printf("[Operator] filter: rejected tuple %s (no match for '%s')", input.ID, pattern)
 	}
