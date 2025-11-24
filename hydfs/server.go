@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"mp4-g02/utils"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"sync"
@@ -551,7 +552,7 @@ func (s *Server) HandleGet(w http.ResponseWriter, r *http.Request) {
 
 		// Try each replica until we find one that has the block
 		for _, replica := range replicas {
-			url := s.buildReplicaURL(replica, fmt.Sprintf("/internal/get-block?fileid=%s&blockid=%s", fileID, blockInfo.BlockID))
+			url := s.buildReplicaURL(replica, fmt.Sprintf("/internal/get-block?fileid=%s&blockid=%s", url.QueryEscape(fileID), url.QueryEscape(blockInfo.BlockID)))
 			resp, err := s.Client.Get(url)
 			if err == nil && resp.StatusCode == http.StatusOK {
 				blockData = resp.Body
