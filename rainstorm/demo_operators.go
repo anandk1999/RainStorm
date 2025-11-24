@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -345,9 +346,40 @@ func FlushAggregateResults(outputFile string) error {
 	return nil
 }
 
-// TransformFieldsOperator outputs fields 1-3 of CSV line
+// TransformFieldsOperator outputs specified fields from CSV line
 func TransformFieldsOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
 	if input == nil {
+		return
+	}
+
+	// Get fields spec from config (e.g., "1,2,3")
+	fieldsSpec := config["fields"]
+	if fieldsSpec == "" {
+		// Default to first 3 fields if not specified
+		fieldsSpec = "1,2,3"
+	}
+
+	// Parse field indices
+	fieldIndices := []int{}
+	for _, s := range strings.Split(fieldsSpec, ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		idx, err := strconv.Atoi(s)
+		if err != nil {
+			log.Printf("[Operator] transform_fields: invalid field index '%s': %v", s, err)
+			continue
+		}
+		if idx < 1 {
+			log.Printf("[Operator] transform_fields: field index must be >= 1, got %d", idx)
+			continue
+		}
+		fieldIndices = append(fieldIndices, idx-1) // Convert to 0-indexed
+	}
+
+	if len(fieldIndices) == 0 {
+		log.Printf("[Operator] transform_fields: no valid field indices")
 		return
 	}
 
@@ -359,10 +391,14 @@ func TransformFieldsOperator(input *Tuple, emit func(*Tuple), config map[string]
 		return
 	}
 
-	// Extract fields 1-3
+	// Extract specified fields
 	var outputFields []string
-	for i := 0; i < 3 && i < len(fields); i++ {
-		outputFields = append(outputFields, fields[i])
+	for _, idx := range fieldIndices {
+		if idx < len(fields) {
+			// Strip commas inside the field to avoid extra separators
+			clean := strings.ReplaceAll(fields[idx], ",", "")
+			outputFields = append(outputFields, clean)
+		}
 	}
 
 	// Join with commas

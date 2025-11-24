@@ -101,6 +101,8 @@ func ParseRainStormCLI(args []string) (*RainStormCLI, error) {
 					opConfig.Args["pattern"] = nextArg
 				case "aggregate_by_key":
 					opConfig.Args["column"] = nextArg
+				case "transform_fields":
+					opConfig.Args["fields"] = nextArg
 				default:
 					opConfig.Args["arg"] = nextArg
 				}
@@ -116,6 +118,8 @@ func ParseRainStormCLI(args []string) (*RainStormCLI, error) {
 						opConfig.Args["pattern"] = nextArg
 					case "aggregate_by_key":
 						opConfig.Args["column"] = nextArg
+					case "transform_fields":
+						opConfig.Args["fields"] = nextArg
 					default:
 						opConfig.Args["arg"] = nextArg
 					}

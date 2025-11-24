@@ -159,8 +159,8 @@ func (w *Worker) StartTask(task *Task) error {
 	w.activeTasks[task.ID] = task
 	w.mu.Unlock()
 
-	log.Printf("[Worker] Starting task: %s (Op: %s, Type: %s) on VM %s with PID %d",
-		task.ID, task.OperatorID, task.Type, task.VM, task.PID)
+	log.Printf("[Worker] Starting task: %s (Op: %s, Type: %s, Executable: %s) on VM %s with PID %d",
+		task.ID, task.OperatorID, task.Type, task.Executable, task.VM, task.PID)
 
 	// Launch goroutine to execute task logic
 	go w.runTask(task)
@@ -198,11 +198,13 @@ func (w *Worker) runTask(task *Task) {
 	}()
 
 	// Get the operator function
+	log.Printf("[Worker] Task %s looking up operator '%s', config: %v", task.ID, task.Executable, task.Config)
 	operatorFunc, exists := GetOperator(task.Executable)
 	if !exists {
 		log.Printf("[Worker] Unknown operator: %s", task.Executable)
 		return
 	}
+	log.Printf("[Worker] Task %s found operator '%s'", task.ID, task.Executable)
 
 	// Start retransmission loop
 	go w.retransmitLoop(task)

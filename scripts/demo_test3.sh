@@ -40,7 +40,7 @@ echo "✓ Dataset uploaded"
 # Stage 1: filter by pattern, Stage 2: transform (extract fields 1-3)
 # Command format matches demo_test2 (rainstorm localhost:18080 ...)
 echo "[2] Creating Filter & Transform job with autoscaling..."
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 2 \
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 1 \
     filter \"pattern=$PATTERN\" transform_fields \"1,2,3\" $DATASET output3.txt 1 1 $INPUT_RATE $LOW_WATERMARK $HIGH_WATERMARK"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start RainStorm job"
