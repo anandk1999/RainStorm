@@ -174,7 +174,7 @@ func FilterOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
 		}
 		// Default: emit input tuple as is if no re-keying or re-keying failed
 		log.Printf("[Operator] filter: accepted tuple %s (matches '%s')", input.ID, pattern)
-		
+
 		// Clone tuple to avoid modifying input tuple which is needed for ACKing
 		newTuple := &Tuple{
 			ID:       input.ID,
@@ -448,7 +448,7 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 	// Add to buffer
 	buffer.mu.Lock()
 	buffer.lines = append(buffer.lines, input.Value)
-	shouldFlush := len(buffer.lines) >= 100
+	shouldFlush := len(buffer.lines) >= 1 // Flush every tuple to ensure persistence
 	buffer.mu.Unlock()
 
 	if shouldFlush {

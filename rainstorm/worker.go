@@ -601,7 +601,7 @@ func (w *Worker) retransmitLoop(task *Task) {
 			w.mu.RLock()
 			var toResend []*Tuple
 			for _, tuple := range task.UnackedTuples {
-				if time.Since(tuple.Timestamp) > 1*time.Second {
+				if time.Since(tuple.Timestamp) > 5*time.Second {
 					toResend = append(toResend, tuple)
 				}
 			}
