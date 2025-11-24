@@ -114,7 +114,7 @@ func (w *Worker) StartTask(task *Task) error {
 	w.mu.Lock()
 
 	// Initialize runtime channels
-	task.InputChannel = make(chan *Tuple, 100)
+	task.InputChannel = make(chan *Tuple, 1000)
 	task.StopChannel = make(chan struct{})
 
 	// Initialize tracking
@@ -407,7 +407,13 @@ func (w *Worker) emitTuple(task *Task, tuple *Tuple) {
 				case targetTask.InputChannel <- tuple:
 					// Success
 				default:
-					log.Printf("[Worker] Warning: input channel full for task %s", targetTask.ID)
+					// Backpressure: block with timeout
+					select {
+					case targetTask.InputChannel <- tuple:
+						// Success after wait
+					case <-time.After(500 * time.Millisecond):
+						log.Printf("[Worker] Warning: input channel full for task %s (dropped after timeout)", targetTask.ID)
+					}
 				}
 			} else {
 				log.Printf("[Worker] Warning: local task %s not found", targetTaskID)
@@ -490,7 +496,13 @@ func (w *Worker) ProcessTuple(taskID string, tuple *Tuple) {
 	case task.InputChannel <- tuple:
 		// Delivered
 	default:
-		log.Printf("[Worker] Warning: input channel full for task %s", task.ID)
+		// Backpressure: block with timeout instead of dropping immediately
+		select {
+		case task.InputChannel <- tuple:
+			// Delivered after wait
+		case <-time.After(500 * time.Millisecond):
+			log.Printf("[Worker] Warning: input channel full for task %s (dropped after timeout)", task.ID)
+		}
 	}
 }
 
