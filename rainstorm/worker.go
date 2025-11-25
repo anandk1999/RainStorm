@@ -11,11 +11,16 @@ import (
 	"mp4-g02/hydfs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+var portCounter int32 = 20000
 
 var workerClient = &http.Client{
 	Timeout: 5 * time.Second,
@@ -112,64 +117,52 @@ func (w *Worker) SetTaskRouting(taskRouting map[string]map[string]string) {
 // StartTask receives a task assignment and starts execution
 func (w *Worker) StartTask(task *Task) error {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 
-	// Initialize runtime channels
-	task.InputChannel = make(chan *Tuple, 1000)
-	task.StopChannel = make(chan struct{})
+	log.Printf("DEBUG: WORKER START TASK 12345")
 
-	// Initialize tracking
-	task.PendingAcks = make(map[string]*Tuple)
-	task.PendingOutputCounts = make(map[string]int)
-	task.UnackedTuples = make(map[string]*Tuple)
-	task.ProcessedIDs = make(map[string]bool)
-	task.AckChannel = make(chan AckMessage, 1000)
+	// Find a free port for the task runner
+	// Use atomic counter to avoid collisions
+	port := int(atomic.AddInt32(&portCounter, 1))
 
-	// Initialize metrics
-	task.Metrics = &TaskMetrics{
-		TaskID:     task.ID,
-		LastUpdate: time.Now(),
+	// Prepare arguments for task_runner
+	// Usage: task_runner -task_id <id> -op_id <oid> -op_exe <name> -port <port> [op_args...]
+	args := []string{
+		"-task_id", task.ID,
+		"-op_id", task.OperatorID,
+		"-op_exe", task.Executable,
+		"-port", fmt.Sprintf("%d", port),
+		"-master", w.masterAddr,
+		"-hydfs_port", fmt.Sprintf("%d", w.hyDFS.ControlPort),
 	}
 
-	// Initialize demo fields
-	task.PID = os.Getpid()
-	hostname, _ := os.Hostname()
-	task.VM = hostname
-	task.StartTime = time.Now()
-
-	// Initialize per-task logger
-	taskLogger, err := NewTaskLogger(task.ID)
-	if err != nil {
-		log.Printf("[Worker] Failed to create task logger: %v", err)
-	} else {
-		task.Logger = taskLogger
-		task.LogFile = taskLogger.GetFilePath()
-		task.Logger.LogStart(task.Executable)
+	// Add operator config as key=value args
+	for k, v := range task.Config {
+		args = append(args, fmt.Sprintf("%s=%s", k, v))
 	}
 
-	// Initialize log buffer
-	task.LogBuffer = make([]string, 0, 100)
-	task.LogTicker = time.NewTicker(1 * time.Second)
+	cmd := exec.Command("./task_runner", args...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
 
-	// Inject control port for operators to access HyDFS
-	if task.Config == nil {
-		task.Config = make(map[string]string)
+	log.Printf("[Worker] Spawning task runner: ./task_runner %v", args)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("failed to start task runner: %v", err)
 	}
-	task.Config["control_port"] = fmt.Sprintf("%d", w.hyDFS.ControlPort)
+
+	task.PID = cmd.Process.Pid
+	task.Port = port // We need to add Port to Task struct
 
 	w.activeTasks[task.ID] = task
-	w.mu.Unlock()
 
-	log.Printf("[Worker] Starting task: %s (Op: %s, Type: %s, Executable: %s) on VM %s with PID %d",
-		task.ID, task.OperatorID, task.Type, task.Executable, task.VM, task.PID)
-
-	// Launch goroutine to execute task logic
-	go w.runTask(task)
-
-	// Launch retransmit loop for unacknowledged tuples
-	go w.retransmitLoop(task)
-
-	// Launch log flusher
-	go w.logFlusher(task)
+	// Monitor process exit
+	go func() {
+		err := cmd.Wait()
+		log.Printf("[Worker] Task %s exited: %v", task.ID, err)
+		w.mu.Lock()
+		delete(w.activeTasks, task.ID)
+		w.mu.Unlock()
+	}()
 
 	// Report status to master
 	go func() {
@@ -187,183 +180,58 @@ func (w *Worker) StartTask(task *Task) error {
 		}
 	}()
 
+	// Send initial topology and routing to the new task
+	// Give it a moment to start up
+	go func() {
+		time.Sleep(1 * time.Second)
+		w.sendTopologyToTask(port)
+		w.sendRoutingToTask(port)
+	}()
+
 	return nil
 }
 
-func (w *Worker) runTask(task *Task) {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("[Worker] Task %s panicked: %v", task.ID, r)
-		}
-	}()
+func (w *Worker) sendTopologyToTask(port int) {
+	w.mu.RLock()
+	topology := w.jobTopology
+	w.mu.RUnlock()
 
-	// Get the operator function
-	log.Printf("[Worker] Task %s looking up operator '%s', config: %v", task.ID, task.Executable, task.Config)
-	operatorFunc, exists := GetOperator(task.Executable)
+	jsonBytes, _ := json.Marshal(topology)
+	url := fmt.Sprintf("http://localhost:%d/set_topology", port)
+	http.Post(url, "application/json", bytes.NewReader(jsonBytes))
+}
+
+func (w *Worker) sendRoutingToTask(port int) {
+	w.mu.RLock()
+	routing := w.taskRouting
+	w.mu.RUnlock()
+
+	jsonBytes, _ := json.Marshal(routing)
+	url := fmt.Sprintf("http://localhost:%d/set_routing", port)
+	http.Post(url, "application/json", bytes.NewReader(jsonBytes))
+}
+
+// ProcessTuple handles an incoming tuple for a specific task
+func (w *Worker) ProcessTuple(taskID string, tuple *Tuple) {
+	w.mu.RLock()
+	task, exists := w.activeTasks[taskID]
+	w.mu.RUnlock()
+
 	if !exists {
-		log.Printf("[Worker] Unknown operator: %s", task.Executable)
+		log.Printf("[Worker] Received tuple for unknown task: %s", taskID)
 		return
 	}
-	log.Printf("[Worker] Task %s found operator '%s'", task.ID, task.Executable)
 
-	// Start retransmission loop
-	go w.retransmitLoop(task)
+	// Forward to task runner
+	jsonBytes, _ := json.Marshal(tuple)
+	url := fmt.Sprintf("http://localhost:%d/tuple", task.Port)
 
-	if task.Type == OpSource {
-		// Source task: run operator once to generate tuples
-		log.Printf("[Worker] Running source operator: %s", task.Executable)
-
-		emit := func(tuple *Tuple) {
-			tuple.SourceID = task.OperatorID
-			tuple.TaskID = task.ID
-			tuple.Timestamp = time.Now()
-
-			w.mu.Lock()
-			if task.ProcessedIDs[tuple.ID] {
-				w.mu.Unlock()
-				return
-			}
-			task.UnackedTuples[tuple.ID] = tuple
-			w.mu.Unlock()
-
-			w.emitTuple(task, tuple)
-		}
-
-		go func() {
-			operatorFunc(nil, emit, task.Config)
-			log.Printf("[Worker] Source operator %s completed", task.Executable)
-
-			// Flush output if this is write_output
-			if task.Executable == "write_output" {
-				if outputFile, ok := task.Config["output_file"]; ok {
-					FlushWordCounts(outputFile)
-				}
-			}
-		}()
-
-		// Handle acks for source
-		for {
-			select {
-			case ack := <-task.AckChannel:
-				w.mu.Lock()
-				delete(task.UnackedTuples, ack.TupleID)
-				isNew := !task.ProcessedIDs[ack.TupleID]
-				if isNew {
-					task.ProcessedIDs[ack.TupleID] = true
-				}
-				w.mu.Unlock()
-
-				if isNew {
-					w.logProcessed(task, ack.TupleID)
-				}
-			case <-task.StopChannel:
-				return
-			}
-		}
-
-	} else {
-		// Transform/Sink task: process incoming tuples
-		log.Printf("[Worker] Waiting for tuples on task %s", task.ID)
-
-		for {
-			select {
-			case tuple := <-task.InputChannel:
-				if tuple == nil {
-					log.Printf("[Worker] Task %s received nil tuple, stopping", task.ID)
-					return
-				}
-
-				// Check duplicate
-				if task.ProcessedIDs[tuple.ID] {
-					// Log duplicate rejection with distinct marker
-					if task.Logger != nil {
-						task.Logger.LogDuplicateRejection(tuple.ID)
-					}
-					w.sendAck(tuple.SourceID, tuple.ID, tuple.TaskID)
-					continue
-				}
-
-				// Update metrics
-				if task.Metrics != nil {
-					task.Metrics.TuplesReceived++
-					elapsed := time.Since(task.Metrics.LastUpdate).Seconds()
-					if elapsed > 0 {
-						task.Metrics.InputRate = float64(task.Metrics.TuplesReceived) / elapsed
-					}
-				}
-
-				// log.Printf("[Worker] Task %s processing tuple: %s", task.ID, tuple.ID)
-
-				pendingOutputs := make([]string, 0)
-
-				emit := func(outTuple *Tuple) {
-					outTuple.SourceID = task.OperatorID
-					outTuple.TaskID = task.ID
-					outTuple.Timestamp = time.Now()
-					// Deterministic ID generation could be added here
-					// outTuple.ID = fmt.Sprintf("%s-%d", tuple.ID, len(pendingOutputs))
-
-					pendingOutputs = append(pendingOutputs, outTuple.ID)
-
-					w.mu.Lock()
-					task.PendingAcks[outTuple.ID] = tuple
-					task.UnackedTuples[outTuple.ID] = outTuple
-					w.mu.Unlock()
-
-					// Update metrics
-					if task.Metrics != nil {
-						task.Metrics.TuplesEmitted++
-					}
-
-					// Log tuple output
-					if task.Logger != nil {
-						task.Logger.LogTupleOutput(outTuple.ID, outTuple.Value)
-					}
-
-					w.emitTuple(task, outTuple)
-				}
-
-				operatorFunc(tuple, emit, task.Config)
-
-				if len(pendingOutputs) == 0 {
-					// No output, ack immediately
-					w.sendAck(tuple.SourceID, tuple.ID, tuple.TaskID)
-					task.ProcessedIDs[tuple.ID] = true
-					w.logProcessed(task, tuple.ID)
-				} else {
-					task.PendingOutputCounts[tuple.ID] = len(pendingOutputs)
-				}
-
-			case ack := <-task.AckChannel:
-				w.mu.Lock()
-				delete(task.UnackedTuples, ack.TupleID)
-
-				if inputTuple, ok := task.PendingAcks[ack.TupleID]; ok {
-					delete(task.PendingAcks, ack.TupleID)
-
-					count := task.PendingOutputCounts[inputTuple.ID]
-					count--
-					if count <= 0 {
-						delete(task.PendingOutputCounts, inputTuple.ID)
-						w.mu.Unlock()
-
-						w.sendAck(inputTuple.SourceID, inputTuple.ID, inputTuple.TaskID)
-						task.ProcessedIDs[inputTuple.ID] = true
-						w.logProcessed(task, inputTuple.ID)
-					} else {
-						task.PendingOutputCounts[inputTuple.ID] = count
-						w.mu.Unlock()
-					}
-				} else {
-					w.mu.Unlock()
-				}
-
-			case <-task.StopChannel:
-				log.Printf("[Worker] Task %s received stop signal", task.ID)
-				return
-			}
-		}
+	resp, err := http.Post(url, "application/json", bytes.NewReader(jsonBytes))
+	if err != nil {
+		log.Printf("[Worker] Failed to forward tuple to task %s: %v", taskID, err)
+		return
 	}
+	resp.Body.Close()
 }
 
 // emitTuple sends a tuple to downstream operators using hash partitioning
@@ -478,33 +346,6 @@ func (w *Worker) sendTupleRemote(workerAddr string, taskID string, tuple *Tuple)
 
 	if resp.StatusCode != http.StatusOK {
 		log.Printf("[Worker] Remote tuple delivery failed with status %d", resp.StatusCode)
-	}
-}
-
-// ProcessTuple handles an incoming tuple for a specific task
-func (w *Worker) ProcessTuple(taskID string, tuple *Tuple) {
-	w.mu.RLock()
-	task, exists := w.activeTasks[taskID]
-	w.mu.RUnlock()
-
-	if !exists {
-		log.Printf("[Worker] Received tuple for unknown task: %s", taskID)
-		return
-	}
-
-	// log.Printf("[Worker] Delivering tuple %s to task %s", tuple.ID, task.ID)
-
-	select {
-	case task.InputChannel <- tuple:
-		// Delivered
-	default:
-		// Backpressure: block with timeout instead of dropping immediately
-		select {
-		case task.InputChannel <- tuple:
-			// Delivered after wait
-		case <-time.After(500 * time.Millisecond):
-			log.Printf("[Worker] Warning: input channel full for task %s (dropped after timeout)", task.ID)
-		}
 	}
 }
 
@@ -764,9 +605,24 @@ func (w *Worker) replayLog(task *Task) {
 
 // KillTask kills a task by its PID
 func (w *Worker) KillTask(vm, pidStr string) {
-	log.Printf("[Worker] Kill task requested: VM=%s, PID=%s. Exiting process to simulate failure.", vm, pidStr)
-	// Simulate crash by exiting the process
-	// In a real system with separate processes, we would kill the specific PID.
-	// Here, since tasks run in the worker process, we kill the worker.
-	os.Exit(1)
+	log.Printf("[Worker] Kill task requested: VM=%s, PID=%s", vm, pidStr)
+
+	pid, err := strconv.Atoi(pidStr)
+	if err != nil {
+		log.Printf("[Worker] Invalid PID: %s", pidStr)
+		return
+	}
+
+	// Find the process and kill it
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		log.Printf("[Worker] Failed to find process %d: %v", pid, err)
+		return
+	}
+
+	if err := process.Kill(); err != nil {
+		log.Printf("[Worker] Failed to kill process %d: %v", pid, err)
+	} else {
+		log.Printf("[Worker] Successfully killed process %d", pid)
+	}
 }

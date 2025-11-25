@@ -33,14 +33,15 @@ const (
 
 // Task represents a unit of work assigned to a worker
 type Task struct {
-	ID           string       // Unique Task ID
-	OperatorID   string       // ID of the operator this task belongs to
-	Type         OperatorType // Type of operator
-	Executable   string       // Name of the executable/function to run
-	InputStreams []string     // List of upstream operator IDs
-	Config       map[string]string
+	ID           string            // Unique Task ID
+	OperatorID   string            // ID of the operator this task belongs to
+	Type         OperatorType      // Type of operator
+	Executable   string            // Name of the executable/function to run
+	InputStreams []string          // List of upstream operator IDs
+	Config       map[string]string // Operator configuration
+	Port         int               // Port where task_runner is listening
 
-	// Runtime fields (not serialized in JSON)
+	// Runtime state
 	InputChannel chan *Tuple   `json:"-"` // Channel for receiving tuples
 	StopChannel  chan struct{} `json:"-"` // Channel to signal task termination
 

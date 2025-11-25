@@ -282,6 +282,8 @@ func main() {
 	)
 	flag.Parse()
 
+	fmt.Println("DEBUG: BUILD VERIFICATION 12345")
+
 	controlPort := *controlPortIn
 	if controlPort == 0 {
 		controlPort = *port + 10000
@@ -404,6 +406,16 @@ func main() {
 	// In a real system, we'd use leader election
 	if *isIntroducer {
 		rainServer.Master.Start()
+		// Set master address for local worker
+		rainServer.Worker.SetMasterAddress(fmt.Sprintf("%s:%d", localIP, controlPort))
+	} else if *introducerIP != "" {
+		// Set master address for worker (assuming introducer is master)
+		parts := strings.Split(*introducerIP, ":")
+		if len(parts) == 2 {
+			// Assume control port is 18080 or derived from membership port?
+			// For simplicity, assume 18080 as per NewServer default
+			rainServer.Worker.SetMasterAddress(fmt.Sprintf("%s:%d", parts[0], 18080))
+		}
 	}
 	// --- End MP4 Setup ---
 

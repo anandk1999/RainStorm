@@ -538,14 +538,14 @@ func (m *Master) getAliveWorkers() []string {
 	// regardless of their membership port
 	var alive []string
 	members := m.membership.GetAllMembers()
-	selfIP := m.membership.LocalNode.IP
+	// selfIP := m.membership.LocalNode.IP
 
 	for _, member := range members {
 		if member.Status == utils.Alive {
 			// Exclude the Master itself from being a worker
-			if member.ID.IP == selfIP {
-				continue
-			}
+			// if member.ID.IP == selfIP {
+			// 	continue
+			// }
 			// Use the master's control port for all workers
 			workerAddr := fmt.Sprintf("%s:%d", member.ID.IP, m.controlPort)
 			alive = append(alive, workerAddr)
