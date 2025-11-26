@@ -404,6 +404,22 @@ func main() {
 	// In a real system, we'd use leader election
 	if *isIntroducer {
 		rainServer.Master.Start()
+		// We are master
+		addr := fmt.Sprintf("%s:%d", nodeID.IP, controlPort)
+		rainServer.Worker.SetMasterAddress(addr)
+		log.Printf("[Main] Set Master Address (Self): %s", addr)
+	} else if *introducerIP != "" {
+		// Set master address to introducer (assuming introducer is master)
+		parts := strings.Split(*introducerIP, ":")
+		if len(parts) > 0 {
+			addr := fmt.Sprintf("%s:%d", parts[0], controlPort)
+			rainServer.Worker.SetMasterAddress(addr)
+			log.Printf("[Main] Set Master Address (Introducer): %s (from %s)", addr, *introducerIP)
+		} else {
+			log.Printf("[Main] Failed to parse introducer IP: %s", *introducerIP)
+		}
+	} else {
+		log.Printf("[Main] No introducer IP provided, Master Address not set!")
 	}
 	// --- End MP4 Setup ---
 
@@ -504,6 +520,12 @@ func NewControlServer(c *Controller, hyServer *hydfs.Server, rainServer *rainsto
 	mux.HandleFunc("/rainstorm/enable_autoscale", cs.rainstorm.HandleEnableAutoscale)
 	mux.HandleFunc("/rainstorm/list_tasks", cs.rainstorm.HandleListTasks)
 	mux.HandleFunc("/rainstorm/kill_task", cs.rainstorm.HandleKillTask)
+	mux.HandleFunc("/update_task_status", cs.rainstorm.HandleUpdateTaskStatus)
+	mux.HandleFunc("/rainstorm/task_failed", cs.rainstorm.HandleTaskFailed)
+
+	mux.HandleFunc("/checkpoint/trigger", cs.rainstorm.HandleCheckpointTrigger)
+	mux.HandleFunc("/checkpoint/ack", cs.rainstorm.HandleCheckpointAck)
+	mux.HandleFunc("/checkpoint/status", cs.rainstorm.HandleCheckpointStatus)
 
 	cs.srv = &http.Server{
 		Addr:    fmt.Sprintf(":%d", controlPort),

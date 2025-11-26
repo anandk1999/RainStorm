@@ -103,13 +103,14 @@ func (s *Server) HandleSetTopology(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var topology map[string][]string
+	// Explicitly use the struct type
+	var topology JobTopology
 	if err := json.NewDecoder(r.Body).Decode(&topology); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	s.Worker.SetJobTopology(topology)
+	s.Worker.SetJobTopology(&topology)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -120,8 +121,11 @@ func (s *Server) HandleSetRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// log.Printf("[Server] Received SetRouting request")
+
 	var taskRouting map[string]map[string]string
 	if err := json.NewDecoder(r.Body).Decode(&taskRouting); err != nil {
+		fmt.Printf("[Server] Error decoding routing body: %v\n", err)
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -246,5 +250,52 @@ func (s *Server) HandleUpdateTaskStatus(w http.ResponseWriter, r *http.Request) 
 	}
 
 	s.Master.UpdateTaskStatus(taskID, vm, pid)
+	w.WriteHeader(http.StatusOK)
+}
+
+// HandleCheckpointTrigger manually triggers a checkpoint
+func (s *Server) HandleCheckpointTrigger(w http.ResponseWriter, r *http.Request) {
+	totalTasks := s.Master.getTotalTaskCount()
+	checkpointID := s.Master.coordinator.TriggerCheckpoint(totalTasks)
+
+	json.NewEncoder(w).Encode(map[string]int64{"checkpoint_id": checkpointID})
+}
+
+// HandleCheckpointAck receives checkpoint completion ACKs from tasks
+func (s *Server) HandleCheckpointAck(w http.ResponseWriter, r *http.Request) {
+	var ack struct {
+		CheckpointID int64  `json:"checkpoint_id"`
+		TaskID       string `json:"task_id"`
+	}
+	json.NewDecoder(r.Body).Decode(&ack)
+
+	complete := s.Master.coordinator.TaskCheckpointed(ack.CheckpointID, ack.TaskID)
+
+	json.NewEncoder(w).Encode(map[string]bool{"complete": complete})
+}
+
+// HandleCheckpointStatus returns the status of checkpoints
+func (s *Server) HandleCheckpointStatus(w http.ResponseWriter, r *http.Request) {
+	status := map[string]interface{}{
+		"current_checkpoint_id": s.Master.coordinator.GetCurrentCheckpointID(),
+		"last_completed_id":     s.Master.coordinator.GetLastCompletedCheckpoint(),
+	}
+	json.NewEncoder(w).Encode(status)
+}
+
+// HandleTaskFailed handles task failure notifications (Master only)
+func (s *Server) HandleTaskFailed(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	taskID := r.URL.Query().Get("task_id")
+	if taskID == "" {
+		http.Error(w, "Missing task_id parameter", http.StatusBadRequest)
+		return
+	}
+
+	s.Master.HandleTaskFailure(taskID)
 	w.WriteHeader(http.StatusOK)
 }

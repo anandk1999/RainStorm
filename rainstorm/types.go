@@ -7,13 +7,20 @@ import (
 
 // Tuple represents a single unit of data in the stream
 type Tuple struct {
-	ID        string            // Unique ID for tracking
-	Key       string            // Key for partitioning
-	Value     string            // Value (payload)
-	Metadata  map[string]string // Additional metadata
-	Timestamp time.Time         // Creation time
-	SourceID  string            // ID of the operator that produced this tuple
-	TaskID    string            // ID of the task that produced this tuple (for acks)
+	ID             string                 `json:"id"`
+	Key            string                 `json:"key"`
+	Value          string                 `json:"value"`
+	Metadata       map[string]interface{} `json:"metadata,omitempty"`
+	Timestamp      time.Time              `json:"timestamp"`
+	SourceID       string                 `json:"source_id,omitempty"`        // Operator ID of source
+	TaskID         string                 `json:"task_id,omitempty"`          // Task ID
+	SourceTaskAddr string                 `json:"source_task_addr,omitempty"` // Address of task that sent this tuple (for ACKs)
+	SourceTaskID   string                 `json:"source_task_id,omitempty"`   // Stable ID across restarts
+
+	// Barrier-based checkpointing fields
+	IsBarrier     bool   `json:"is_barrier,omitempty"`     // True if this is a checkpoint barrier
+	CheckpointID  int64  `json:"checkpoint_id,omitempty"`  // Checkpoint ID for barriers
+	BarrierSource string `json:"barrier_source,omitempty"` // Task that originated this barrier
 }
 
 // AckMessage represents an acknowledgement for a processed tuple
@@ -39,6 +46,7 @@ type Task struct {
 	Executable   string       // Name of the executable/function to run
 	InputStreams []string     // List of upstream operator IDs
 	Config       map[string]string
+	Port         int // Port where task_runner is listening
 
 	// Runtime fields (not serialized in JSON)
 	InputChannel chan *Tuple   `json:"-"` // Channel for receiving tuples
@@ -97,6 +105,12 @@ type TaskMetrics struct {
 	TuplesEmitted  int64
 	LastUpdate     time.Time
 	InputRate      float64 // Tuples per second
+}
+
+// JobTopology defines the structure of the job
+type JobTopology struct {
+	Tasks map[string]string   // Stage -> OpID
+	Edges map[string][]string // Stage -> []NextStage
 }
 
 // StageMetrics represents the aggregated metrics for a stage

@@ -14,7 +14,7 @@ echo "VMs: $VMS"
 
 for vm in $VMS; do
     echo "Stopping $vm..."
-    ssh saik2@$vm "pkill -f mp4-node || true" &
+    ssh saik2@$vm "pkill -f mp4-node || true; pkill -f task_runner || true" &
 done
 
 wait

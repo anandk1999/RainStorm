@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"mp4-g02/utils"
 	"net/http"
@@ -29,6 +30,9 @@ type Master struct {
 
 	// Leader logging
 	leaderLogger *LeaderLogger
+
+	// Checkpointing
+	coordinator *CheckpointCoordinator
 }
 
 func NewMaster(membership *utils.MembershipList) *Master {
@@ -39,6 +43,7 @@ func NewMaster(membership *utils.MembershipList) *Master {
 		controlPort:   18080, // Default control port
 		stageMetrics:  make(map[string]*StageMetrics),
 		lastScaleTime: make(map[string]time.Time),
+		coordinator:   NewCheckpointCoordinator(),
 	}
 }
 
@@ -388,26 +393,45 @@ func (m *Master) SubmitJob(job *Job) error {
 	return nil
 }
 
-// buildTopology creates a map of OperatorID -> downstream OperatorIDs
-func (m *Master) buildTopology(job *Job) map[string][]string {
-	topology := make(map[string][]string)
+// buildTopology creates a JobTopology struct
+func (m *Master) buildTopology(job *Job) *JobTopology {
+	topo := &JobTopology{
+		Tasks: make(map[string]string),
+		Edges: make(map[string][]string),
+	}
 
-	// For each task, find downstream tasks based on InputStreams
+	// Map OperatorID to itself as the stage name for simplicity
+	for _, task := range job.Tasks {
+		topo.Tasks[task.OperatorID] = task.OperatorID
+	}
+
+	// Build edges
 	for _, task := range job.Tasks {
 		// Find tasks that depend on this task's operator
 		for _, otherTask := range job.Tasks {
 			for _, inputStream := range otherTask.InputStreams {
 				if inputStream == task.OperatorID {
-					topology[task.OperatorID] = append(topology[task.OperatorID], otherTask.OperatorID)
+					// Add edge: task.OperatorID -> otherTask.OperatorID
+					// Check if edge already exists
+					exists := false
+					for _, dest := range topo.Edges[task.OperatorID] {
+						if dest == otherTask.OperatorID {
+							exists = true
+							break
+						}
+					}
+					if !exists {
+						topo.Edges[task.OperatorID] = append(topo.Edges[task.OperatorID], otherTask.OperatorID)
+					}
 				}
 			}
 		}
 	}
 
-	return topology
+	return topo
 }
 
-func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
+func (m *Master) scheduleJob(job *Job, topology *JobTopology) error {
 	// Get alive workers from membership
 	aliveWorkers := m.getAliveWorkers()
 	if len(aliveWorkers) == 0 {
@@ -435,6 +459,7 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 		taskRouting[task.OperatorID][task.ID] = workerAddr
 
 		// Update WorkerState
+		m.mu.Lock()
 		if m.workers[workerAddr] == nil {
 			m.workers[workerAddr] = &WorkerState{
 				NodeID:      workerAddr,
@@ -452,8 +477,16 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 		if !already {
 			m.workers[workerAddr].ActiveTasks = append(m.workers[workerAddr].ActiveTasks, task.ID)
 		}
+		m.mu.Unlock()
 
 		workerIndex++
+	}
+
+	// Verify routing completeness
+	for _, task := range job.Tasks {
+		if len(taskRouting[task.OperatorID]) == 0 {
+			log.Printf("[Master] Warning: Operator %s has no tasks in routing table!", task.OperatorID)
+		}
 	}
 
 	log.Printf("Task routing map: %v", taskRouting)
@@ -486,6 +519,10 @@ func (m *Master) scheduleJob(job *Job, topology map[string][]string) error {
 		if err != nil {
 			log.Printf("Warning: failed to send routing to %s: %v", workerAddr, err)
 		} else {
+			if resp.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(resp.Body)
+				log.Printf("Warning: failed to send routing to %s: status %d, body: %s", workerAddr, resp.StatusCode, string(body))
+			}
 			resp.Body.Close()
 		}
 	}
@@ -538,14 +575,8 @@ func (m *Master) getAliveWorkers() []string {
 	// regardless of their membership port
 	var alive []string
 	members := m.membership.GetAllMembers()
-	selfIP := m.membership.LocalNode.IP
-
 	for _, member := range members {
 		if member.Status == utils.Alive {
-			// Exclude the Master itself from being a worker
-			if member.ID.IP == selfIP {
-				continue
-			}
 			// Use the master's control port for all workers
 			workerAddr := fmt.Sprintf("%s:%d", member.ID.IP, m.controlPort)
 			alive = append(alive, workerAddr)
@@ -634,6 +665,100 @@ func (m *Master) HandleWorkerFailure(nodeID string) {
 	}
 
 	// Rebuild and broadcast routing info
+	m.broadcastRouting()
+}
+
+// HandleTaskFailure handles the failure of a single task
+func (m *Master) HandleTaskFailure(taskID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	log.Printf("[Master] Handling failure of task: %s", taskID)
+
+	// Find the task and its current worker
+	var task *Task
+	var currentWorker string
+	found := false
+
+	for _, job := range m.jobs {
+		for _, t := range job.Tasks {
+			if t.ID == taskID {
+				task = t
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+
+	if !found {
+		log.Printf("[Master] Task %s not found", taskID)
+		return
+	}
+
+	// Find which worker thinks it has this task
+	for wAddr, state := range m.workers {
+		for i, tID := range state.ActiveTasks {
+			if tID == taskID {
+				currentWorker = wAddr
+				// Remove from this worker's active tasks
+				state.ActiveTasks = append(state.ActiveTasks[:i], state.ActiveTasks[i+1:]...)
+				break
+			}
+		}
+		if currentWorker != "" {
+			break
+		}
+	}
+
+	if currentWorker != "" {
+		log.Printf("[Master] Removing task %s from worker %s", taskID, currentWorker)
+	} else {
+		log.Printf("[Master] Warning: Task %s was not assigned to any worker in state", taskID)
+	}
+
+	// Reschedule
+	aliveWorkers := m.getAliveWorkers()
+	if len(aliveWorkers) == 0 {
+		log.Printf("[Master] No alive workers to reschedule task %s", taskID)
+		return
+	}
+
+	// Simple round-robin or random assignment
+	// For now, just pick a random one or the first one
+	targetWorker := aliveWorkers[time.Now().UnixNano()%int64(len(aliveWorkers))]
+
+	if m.workers[targetWorker] == nil {
+		m.workers[targetWorker] = &WorkerState{
+			NodeID:      targetWorker,
+			ActiveTasks: []string{},
+		}
+	}
+	m.workers[targetWorker].ActiveTasks = append(m.workers[targetWorker].ActiveTasks, task.ID)
+	task.VM = targetWorker
+
+	log.Printf("[Master] Reassigning task %s to %s", task.ID, targetWorker)
+
+	// Send assignment to new worker
+	go func(worker string, t *Task) {
+		client := &http.Client{Timeout: 5 * time.Second}
+		taskJSON, _ := json.Marshal(t)
+		req, _ := http.NewRequest(http.MethodPost,
+			fmt.Sprintf("http://%s/assign_task", worker),
+			bytes.NewReader(taskJSON))
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("[Master] Failed to assign task %s to %s: %v", t.ID, worker, err)
+		} else {
+			resp.Body.Close()
+		}
+	}(targetWorker, task)
+
+	// Broadcast routing
 	m.broadcastRouting()
 }
 
@@ -768,4 +893,114 @@ func (m *Master) logMetricsPeriodically(jobID string) {
 		}
 		m.mu.RUnlock()
 	}
+}
+
+// CheckpointCoordinator manages distributed checkpoints
+type CheckpointCoordinator struct {
+	currentCheckpointID  int64
+	pendingCheckpoints   map[int64]*CheckpointState
+	completedCheckpoints map[int64]time.Time
+	lastCompletedID      int64
+	mu                   sync.RWMutex
+}
+
+// CheckpointState tracks the progress of a single checkpoint
+type CheckpointState struct {
+	checkpointID int64
+	startTime    time.Time
+	tasksAcked   map[string]bool // taskID -> acked
+	totalTasks   int
+}
+
+// NewCheckpointCoordinator creates a new checkpoint coordinator
+func NewCheckpointCoordinator() *CheckpointCoordinator {
+	return &CheckpointCoordinator{
+		currentCheckpointID:  0,
+		pendingCheckpoints:   make(map[int64]*CheckpointState),
+		completedCheckpoints: make(map[int64]time.Time),
+		lastCompletedID:      0,
+	}
+}
+
+// TriggerCheckpoint initiates a new checkpoint
+func (cc *CheckpointCoordinator) TriggerCheckpoint(totalTasks int) int64 {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+
+	cc.currentCheckpointID++
+	checkpointID := cc.currentCheckpointID
+
+	cc.pendingCheckpoints[checkpointID] = &CheckpointState{
+		checkpointID: checkpointID,
+		startTime:    time.Now(),
+		tasksAcked:   make(map[string]bool),
+		totalTasks:   totalTasks,
+	}
+
+	log.Printf("[Checkpoint] Triggered checkpoint %d for %d tasks", checkpointID, totalTasks)
+	return checkpointID
+}
+
+// TaskCheckpointed records that a task has completed its checkpoint
+func (cc *CheckpointCoordinator) TaskCheckpointed(checkpointID int64, taskID string) bool {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+
+	state, exists := cc.pendingCheckpoints[checkpointID]
+	if !exists {
+		log.Printf("[Checkpoint] Warning: ACK for unknown checkpoint %d from task %s", checkpointID, taskID)
+		return false
+	}
+
+	state.tasksAcked[taskID] = true
+	log.Printf("[Checkpoint] Task %s ACKed checkpoint %d (%d/%d)", taskID, checkpointID, len(state.tasksAcked), state.totalTasks)
+
+	// Check if complete
+	if len(state.tasksAcked) >= state.totalTasks {
+		cc.completedCheckpoints[checkpointID] = time.Now()
+		cc.lastCompletedID = checkpointID
+		delete(cc.pendingCheckpoints, checkpointID)
+
+		duration := time.Since(state.startTime)
+		log.Printf("[Checkpoint] Checkpoint %d COMPLETE in %v", checkpointID, duration)
+		return true
+	}
+
+	return false
+}
+
+// IsCheckpointComplete checks if a checkpoint is complete
+func (cc *CheckpointCoordinator) IsCheckpointComplete(checkpointID int64) bool {
+	cc.mu.RLock()
+	defer cc.mu.RUnlock()
+
+	_, exists := cc.completedCheckpoints[checkpointID]
+	return exists
+}
+
+// GetLastCompletedCheckpoint returns the ID of the last successfully completed checkpoint
+func (cc *CheckpointCoordinator) GetLastCompletedCheckpoint() int64 {
+	cc.mu.RLock()
+	defer cc.mu.RUnlock()
+	return cc.lastCompletedID
+}
+
+// GetCurrentCheckpointID returns the current checkpoint ID
+func (cc *CheckpointCoordinator) GetCurrentCheckpointID() int64 {
+	cc.mu.RLock()
+	defer cc.mu.RUnlock()
+	return cc.currentCheckpointID
+}
+
+// getTotalTaskCount returns the total number of tasks across all jobs
+func (m *Master) getTotalTaskCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	count := 0
+	for _, job := range m.jobs {
+		// Count tasks in Tasks slice
+		count += len(job.Tasks)
+	}
+	return count
 }

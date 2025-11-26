@@ -426,15 +426,29 @@ var sinkClient = &http.Client{
 
 // Buffer for batching sink writes
 type SinkBuffer struct {
-	lines     []string
-	lastFlush time.Time
-	mu        sync.Mutex
+	lines       []string
+	lastFlush   time.Time
+	mu          sync.Mutex
+	controlPort string
+	outputFile  string
+	taskID      string
 }
 
 var (
 	sinkBuffers   = make(map[string]*SinkBuffer)
 	sinkBuffersMu sync.Mutex
 )
+
+// FlushAllSinks flushes all pending sink buffers
+// This is called by task_runner on shutdown
+func FlushAllSinks() {
+	sinkBuffersMu.Lock()
+	defer sinkBuffersMu.Unlock()
+
+	for _, buffer := range sinkBuffers {
+		flushSinkBuffer(buffer.taskID, buffer, buffer.controlPort, buffer.outputFile)
+	}
+}
 
 // SimpleSinkOperator writes tuples directly to HyDFS without aggregation
 // This is used for identity and other tests where we want raw tuple output
@@ -465,8 +479,11 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 	buffer, exists := sinkBuffers[taskID]
 	if !exists {
 		buffer = &SinkBuffer{
-			lines:     make([]string, 0, 100),
-			lastFlush: time.Now(),
+			lines:       make([]string, 0, 100),
+			lastFlush:   time.Now(),
+			controlPort: controlPort,
+			outputFile:  outputFile,
+			taskID:      taskID,
 		}
 		sinkBuffers[taskID] = buffer
 
@@ -484,7 +501,7 @@ func SimpleSinkOperator(input *Tuple, emit func(*Tuple), config map[string]strin
 	// Add to buffer
 	buffer.mu.Lock()
 	buffer.lines = append(buffer.lines, input.Value)
-	shouldFlush := len(buffer.lines) >= 1 // Flush every tuple to ensure persistence
+	shouldFlush := len(buffer.lines) >= 100 // Flush on 100 tuples
 	buffer.mu.Unlock()
 
 	if shouldFlush {
