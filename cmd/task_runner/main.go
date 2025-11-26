@@ -31,12 +31,18 @@ var (
 	config    map[string]string
 
 	// Duplicate detection
-	processedIDs = make(map[string]bool)
-	processedMu  sync.Mutex
+	processedIDs   = make(map[string]bool)
+	processedIDsMu sync.Mutex // Protects processedIDs
 
 	// Exactly-once: Track unacked tuples for retransmission
 	unackedTuples = make(map[string]*rainstorm.Tuple)
 	unackedMu     sync.RWMutex
+
+	// Metrics tracking for autoscaling
+	tuplesReceived   int64
+	tuplesEmitted    int64
+	metricsStartTime time.Time
+	metricsMu        sync.Mutex
 
 	// Barrier-based	// Checkpoint state
 	lastCheckpointID          int64
@@ -87,76 +93,15 @@ func main() {
 		go startBarrierInjection()
 	}
 
-	// Get operator function
-	opFunc, exists := rainstorm.GetOperator(*opExe)
-	if !exists {
-		log.Fatalf("Unknown operator: %s", *opExe)
-	}
+	// Start metrics reporter
+	metricsStartTime = time.Now()
+	go metricsReporter()
 
 	// Check if source
 	// isSource flag is parsed by flag.Parse()
 
 	// Start HTTP server
-	http.HandleFunc("/tuple", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-
-		var tuple rainstorm.Tuple
-		if err := json.NewDecoder(r.Body).Decode(&tuple); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-
-		// Handle barriers separately
-		if tuple.IsBarrier {
-			log.Printf("[DEBUG-RECV] Received BARRIER %d from %s", tuple.CheckpointID, tuple.SourceTaskID)
-			handleBarrier(&tuple)
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-
-		log.Printf("[DEBUG-RECV] Received NORMAL tuple %s (key=%s) from %s to task %s", tuple.ID, tuple.Key, tuple.SourceTaskID, *taskID)
-
-		// Track upstream source from normal tuples
-		if tuple.SourceTaskID != "" {
-			checkpointStateMu.Lock()
-			upstreamSources[tuple.SourceTaskID] = true
-			checkpointStateMu.Unlock()
-		}
-
-		// Check if barrier alignment is pending
-		if isBarrierAlignmentPending() {
-			log.Printf("[DEBUG-RECV] BUFFERING tuple %s (barrier alignment pending)", tuple.ID)
-			bufferTuple(&tuple)
-			w.WriteHeader(http.StatusAccepted) // 202: queued
-			return
-		}
-
-		// Check for duplicates
-		processedMu.Lock()
-		if processedIDs[tuple.ID] {
-			processedMu.Unlock()
-			log.Printf("Duplicate tuple rejected: %s", tuple.ID)
-			// Still ack duplicates so sender stops retransmitting
-			// But don't process
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		processedIDs[tuple.ID] = true
-		processedMu.Unlock()
-
-		// Process tuple
-		opFunc(&tuple, emitTuple, config)
-
-		// Send ACK back to source task
-		if tuple.SourceTaskAddr != "" {
-			go sendAck(tuple.SourceTaskAddr, tuple.ID)
-		}
-
-		w.WriteHeader(http.StatusOK)
-	})
+	http.HandleFunc("/tuple", handleTuple)
 
 	http.HandleFunc("/ack", handleAck)
 	http.HandleFunc("/set_topology", handleSetTopology)
@@ -173,6 +118,65 @@ func main() {
 	})
 
 	log.Fatal(http.ListenAndServe(fmt.Sprintf(":%d", *port), nil))
+}
+
+// handleTuple processes an incoming tuple
+func handleTuple(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var tuple rainstorm.Tuple
+	if err := json.NewDecoder(r.Body).Decode(&tuple); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	// Track metrics (count all received tuples including barriers)
+	metricsMu.Lock()
+	tuplesReceived++
+	metricsMu.Unlock()
+
+	// Handle barriers separately
+	if tuple.IsBarrier {
+		handleBarrier(&tuple)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Check for duplicates (exactly-once)
+	processedIDsMu.Lock()
+	if processedIDs[tuple.ID] {
+		processedIDsMu.Unlock()
+		// Already processed, send ACK and skip
+		sendAck(tuple.SourceTaskAddr, tuple.ID)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	processedIDs[tuple.ID] = true
+	processedIDsMu.Unlock()
+
+	// Get operator function
+	opFunc, exists := rainstorm.GetOperator(*opExe)
+	if !exists {
+		log.Fatalf("Operator not found: %s", *opExe)
+	}
+
+	// Process tuple through operator with emit callback
+	emitWithMetrics := func(t *rainstorm.Tuple) {
+		emitTuple(t)
+		metricsMu.Lock()
+		tuplesEmitted++
+		metricsMu.Unlock()
+	}
+
+	opFunc(&tuple, emitWithMetrics, config)
+
+	// Send ACK back to source for exactly-once
+	sendAck(tuple.SourceTaskAddr, tuple.ID)
+
+	w.WriteHeader(http.StatusOK)
 }
 
 // emitTuple forwards a tuple to the next stage with exactly-once tracking
@@ -292,7 +296,7 @@ func emitTuple(tuple *rainstorm.Tuple) {
 			continue
 		}
 
-		// NORMAL TUPLE: Hash partition
+		// NORMAL TUPLE: Hash partition using consistent hashing
 		hash := 0
 		for i := 0; i < len(tuple.Key); i++ {
 			hash = 31*hash + int(tuple.Key[i])
@@ -301,8 +305,10 @@ func emitTuple(tuple *rainstorm.Tuple) {
 			hash = -hash
 		}
 
-		// Select target task
-		targetTaskID := taskIDs[hash%len(taskIDs)]
+		// Select target task using Jump Hash for consistent partitioning
+		// This minimizes reassignment when tasks are added/removed during autoscaling
+		targetIndex := jumpHash(uint64(hash), len(taskIDs))
+		targetTaskID := taskIDs[targetIndex]
 		targetWorkerAddr := nextTasks[targetTaskID]
 
 		sendTupleToWorker(targetWorkerAddr, targetTaskID, tuple)
@@ -512,6 +518,68 @@ func getLocalIP() string {
 	return "localhost"
 }
 
+// jumpHash implements Google's Jump Consistent Hash algorithm
+// This provides consistent hashing with minimal key reassignment during autoscaling
+// Only ~1/N keys move when adding the Nth bucket
+// metricsReporter periodically reports task metrics to the Master
+func metricsReporter() {
+	if masterAddr == nil || *masterAddr == "" {
+		log.Printf("[Metrics] Master address not set, skipping metrics reporting")
+		return
+	}
+
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		metricsMu.Lock()
+		received := tuplesReceived
+		emitted := tuplesEmitted
+		elapsed := time.Since(metricsStartTime).Seconds()
+		metricsMu.Unlock()
+
+		// Calculate input rate (tuples per second)
+		var inputRate float64
+		if elapsed > 0 {
+			inputRate = float64(received) / elapsed
+		}
+
+		metrics := rainstorm.TaskMetrics{
+			TaskID:         *taskID,
+			TuplesReceived: received,
+			TuplesEmitted:  emitted,
+			LastUpdate:     time.Now(),
+			InputRate:      inputRate,
+		}
+
+		metricsJSON, err := json.Marshal(metrics)
+		if err != nil {
+			log.Printf("[Metrics] Failed to marshal: %v", err)
+			continue
+		}
+
+		url := fmt.Sprintf("http://%s/report_metrics", *masterAddr)
+		client := &http.Client{Timeout: 2 * time.Second}
+		resp, err := client.Post(url, "application/json", bytes.NewReader(metricsJSON))
+		if err != nil {
+			// Silently ignore - Master might be temporarily unavailable
+			continue
+		}
+		resp.Body.Close()
+	}
+}
+
+func jumpHash(key uint64, numBuckets int) int {
+	var b int64 = -1
+	var j int64 = 0
+	for j < int64(numBuckets) {
+		b = j
+		key = key*2862933555777941757 + 1
+		j = int64(float64(b+1) * (float64(int64(1)<<31) / float64((key>>33)+1)))
+	}
+	return int(b)
+}
+
 // handleBarrier processes a checkpoint barrier
 func handleBarrier(barrier *rainstorm.Tuple) {
 	checkpointStateMu.Lock()
@@ -657,10 +725,10 @@ func processBufferedTuples() {
 
 	for _, tuple := range tuples {
 		// Check duplicates
-		processedMu.Lock()
+		processedIDsMu.Lock()
 		if !processedIDs[tuple.ID] {
 			processedIDs[tuple.ID] = true
-			processedMu.Unlock()
+			processedIDsMu.Unlock()
 
 			// Process tuple
 			opFunc(tuple, emitTuple, config)
@@ -670,7 +738,7 @@ func processBufferedTuples() {
 				go sendAck(tuple.SourceTaskAddr, tuple.ID)
 			}
 		} else {
-			processedMu.Unlock()
+			processedIDsMu.Unlock()
 		}
 	}
 
@@ -682,12 +750,12 @@ func snapshotState(checkpointID int64) {
 	log.Printf("[Checkpoint] Snapshotting state for checkpoint %d", checkpointID)
 
 	// Collect processedIDs
-	processedMu.Lock()
+	processedIDsMu.Lock()
 	processedIDsCopy := make([]string, 0, len(processedIDs))
 	for id := range processedIDs {
 		processedIDsCopy = append(processedIDsCopy, id)
 	}
-	processedMu.Unlock()
+	processedIDsMu.Unlock()
 
 	state := map[string]interface{}{
 		"checkpoint_id":      checkpointID,
@@ -749,13 +817,13 @@ func recoverFromCheckpoint(checkpointID int64) error {
 
 	// Restore processedIDs
 	if pids, ok := state["processed_ids"].([]interface{}); ok {
-		processedMu.Lock()
+		processedIDsMu.Lock()
 		for _, pid := range pids {
 			if pidStr, ok := pid.(string); ok {
 				processedIDs[pidStr] = true
 			}
 		}
-		processedMu.Unlock()
+		processedIDsMu.Unlock()
 	}
 
 	log.Printf("[Recovery] Recovered from checkpoint %d", checkpointID)
