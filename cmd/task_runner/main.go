@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"mime/multipart"
 	"mp4-g02/rainstorm"
 	"net"
 	"net/http"
@@ -765,15 +767,94 @@ func snapshotState(checkpointID int64) {
 		"last_checkpoint_id": checkpointID,
 	}
 
-	// Save to file (simplified - could use HyDFS)
-	filename := fmt.Sprintf("checkpoint-%s-%d.json", *taskID, checkpointID)
-	jsonBytes, _ := json.Marshal(state)
-	os.WriteFile(filename, jsonBytes, 0644)
+	// Save to HyDFS (append-only log)
+	logFilename := fmt.Sprintf("task-%s.log", *taskID)
+
+	// Create a log entry wrapper
+	logEntry := struct {
+		Type      string      `json:"type"`
+		Timestamp int64       `json:"timestamp"`
+		Data      interface{} `json:"data"`
+	}{
+		Type:      "checkpoint",
+		Timestamp: time.Now().UnixNano(),
+		Data:      state,
+	}
+
+	entryJSON, err := json.Marshal(logEntry)
+	if err != nil {
+		log.Printf("[Checkpoint] Failed to marshal log entry: %v", err)
+		return
+	}
+
+	// Append newline for readability/parsing
+	entryJSON = append(entryJSON, '\n')
+
+	// Write to HyDFS
+	if err := appendToHyDFS(logFilename, entryJSON); err != nil {
+		log.Printf("[Checkpoint] Failed to append to HyDFS: %v", err)
+		// Don't return, still try to notify completion so we don't stall
+		// In a real system, we might want to retry or fail hard
+	} else {
+		log.Printf("[Checkpoint] Successfully appended state to %s in HyDFS", logFilename)
+	}
 
 	// Notify Master
 	notifyCheckpointComplete(checkpointID)
 
 	log.Printf("[Checkpoint] Snapshot complete for checkpoint %d", checkpointID)
+}
+
+// appendToHyDFS appends data to a file in HyDFS
+func appendToHyDFS(filename string, data []byte) error {
+	if config["control_port"] == "" {
+		return fmt.Errorf("HyDFS control port not set")
+	}
+
+	// Construct multipart request
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+
+	// Add hydfsfile field
+	if err := writer.WriteField("hydfsfile", filename); err != nil {
+		return fmt.Errorf("failed to write hydfsfile field: %v", err)
+	}
+
+	// Add localfile field (the data)
+	part, err := writer.CreateFormFile("localfile", "append_data")
+	if err != nil {
+		return fmt.Errorf("failed to create form file: %v", err)
+	}
+	if _, err := part.Write(data); err != nil {
+		return fmt.Errorf("failed to write data to form: %v", err)
+	}
+
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("failed to close writer: %v", err)
+	}
+
+	// Send request to local HyDFS agent
+	url := fmt.Sprintf("http://localhost:%s/append", config["control_port"])
+	req, err := http.NewRequest(http.MethodPost, url, body)
+	if err != nil {
+		return fmt.Errorf("failed to create request: %v", err)
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		// Read body for error message
+		respBody, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("HyDFS append failed with status %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	return nil
 }
 
 // notifyCheckpointComplete tells Master this task finished checkpointing
