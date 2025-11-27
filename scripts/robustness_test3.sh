@@ -1,22 +1,26 @@
 #!/bin/bash
 
 # Robustness Test 3: Mixed Workload (Autoscaling + High Load)
-# Usage: ./robustness_test3.sh <pattern> <input_rate>
-# Example: ./robustness_test3.sh "Traffic" 300
+# Usage: ./robustness_test3.sh <pattern> <input_rate> [low_watermark] [high_watermark]
+# Example: ./robustness_test3.sh "Traffic" 300 50 150
 
-if [ "$#" -ne 2 ]; then
-    echo "Usage: $0 <pattern> <input_rate>"
-    echo "Example: $0 'Traffic' 300"
+if [ "$#" -lt 2 ]; then
+    echo "Usage: $0 <pattern> <input_rate> [low_watermark] [high_watermark]"
+    echo "Example: $0 'Traffic' 300 50 150"
     exit 1
 fi
 
 PATTERN=$1
 INPUT_RATE=$2
+LOW_WATERMARK=${3:-50}
+HIGH_WATERMARK=${4:-150}
 
 echo "========================================="
 echo "Robustness Test 3: Mixed Workload"
 echo "Pattern: $PATTERN"
 echo "Input Rate: $INPUT_RATE tuples/sec"
+echo "Low Watermark: $LOW_WATERMARK tuples/sec"
+echo "High Watermark: $HIGH_WATERMARK tuples/sec"
 echo "Autoscaling: ENABLED"
 echo "Dataset: dataset2.csv (Large dataset)"
 echo "========================================="
@@ -44,7 +48,8 @@ echo "[2] Creating Autoscaling Filter & Transform job..."
 # Stage 2: Transform fields (1,2,3)
 # Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
 # Note: Exactly-once is DISABLED for autoscaling as per spec
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN\" transform_fields \"1,2,3\" dataset2.csv output_robust3.txt 0 1 $INPUT_RATE 100 200"
+# Changed Ntasks_per_stage from 3 to 1 to allow natural scaling up
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 1 filter \"pattern=$PATTERN\" transform_fields \"1,2,3\" dataset2.csv output_robust3.txt 0 1 $INPUT_RATE $LOW_WATERMARK $HIGH_WATERMARK"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start RainStorm job"
     exit 1
@@ -52,10 +57,10 @@ fi
 echo "✓ Job started"
 
 # Monitor for scaling events
-echo "[3] Monitoring for scaling events (45 seconds)..."
+echo "[3] Monitoring for scaling events (60 seconds)..."
 echo "Checking task count every 5 seconds..."
 
-for i in {1..9}; do
+for i in {1..12}; do
     sleep 5
     TASK_LIST=$(ssh saik2@$INTRODUCER "curl -s http://localhost:18080/rainstorm/list_tasks")
     TASK_COUNT=$(echo "$TASK_LIST" | jq '. | length')
@@ -63,8 +68,8 @@ for i in {1..9}; do
 done
 
 # Wait for completion
-echo "[4] Waiting for job to complete (60 seconds)..."
-sleep 60
+echo "[4] Waiting for job to complete (additional 30 seconds)..."
+sleep 30
 
 # Download result
 echo "[5] Downloading results from HyDFS..."
