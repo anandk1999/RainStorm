@@ -365,6 +365,47 @@ func (m *Master) SubmitJob(job *Job) error {
 	m.mu.Lock()
 
 	log.Printf("Received job submission: %s", job.ID)
+
+	// CRITICAL FIX: Stop all existing jobs before starting new one
+	// This prevents multiple jobs from running concurrently and corrupting results
+	if len(m.jobs) > 0 {
+		log.Printf("[Master] Stopping %d existing jobs before starting new job %s", len(m.jobs), job.ID)
+
+		// Collect all tasks from all existing jobs
+		var tasksToStop []*Task
+		for existingJobID, existingJob := range m.jobs {
+			log.Printf("[Master] Collecting tasks from job %s to stop", existingJobID)
+			tasksToStop = append(tasksToStop, existingJob.Tasks...)
+		}
+
+		// Clear existing jobs
+		m.jobs = make(map[string]*Job)
+
+		// Clear worker states
+		m.workers = make(map[string]*WorkerState)
+
+		m.mu.Unlock()
+
+		// Stop all tasks (send stop signals)
+		client := &http.Client{Timeout: 5 * time.Second}
+		for _, task := range tasksToStop {
+			if task.VM != "" && task.Port > 0 {
+				stopURL := fmt.Sprintf("http://%s:%d/stop", task.VM, task.Port)
+				go func(url string) {
+					resp, err := client.Post(url, "", nil)
+					if err == nil {
+						resp.Body.Close()
+					}
+				}(stopURL)
+			}
+		}
+
+		// Give tasks time to stop
+		time.Sleep(1 * time.Second)
+
+		m.mu.Lock()
+	}
+
 	m.jobs[job.ID] = job
 
 	// Create leader logger for this job

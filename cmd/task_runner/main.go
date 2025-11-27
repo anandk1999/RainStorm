@@ -108,6 +108,7 @@ func main() {
 	http.HandleFunc("/ack", handleAck)
 	http.HandleFunc("/set_topology", handleSetTopology)
 	http.HandleFunc("/set_routing", handleSetRouting)
+	http.HandleFunc("/reset", handleReset)
 	http.HandleFunc("/stop", func(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Received stop signal, flushing buffers...")
 		rainstorm.FlushAllSinks()
@@ -372,6 +373,45 @@ func handleSetRouting(w http.ResponseWriter, r *http.Request) {
 		go startSourceOperator()
 	}
 
+	w.WriteHeader(http.StatusOK)
+}
+
+// handleReset clears all global state for reuse across jobs
+func handleReset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	log.Printf("[Reset] Clearing all global state for task %s", *taskID)
+
+	// Clear duplicate detection
+	processedIDsMu.Lock()
+	processedIDs = make(map[string]bool)
+	processedIDsMu.Unlock()
+
+	// Clear unacked tuples
+	unackedMu.Lock()
+	unackedTuples = make(map[string]*rainstorm.Tuple)
+	unackedMu.Unlock()
+
+	// Reset metrics
+	metricsMu.Lock()
+	tuplesReceived = 0
+	tuplesEmitted = 0
+	metricsStartTime = time.Now()
+	metricsMu.Unlock()
+
+	// Clear checkpoint state
+	checkpointStateMu.Lock()
+	lastCheckpointID = 0
+	lastCompletedCheckpointID = 0
+	pendingBarriers = make(map[string]int64)
+	bufferedTuples = nil
+	upstreamSources = make(map[string]bool)
+	checkpointStateMu.Unlock()
+
+	log.Printf("[Reset] State cleared successfully")
 	w.WriteHeader(http.StatusOK)
 }
 

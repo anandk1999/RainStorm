@@ -784,8 +784,8 @@ func runClient(cmd string, controlPort int, args []string) {
 			log.Fatalf("Failed to parse RainStorm command: %v", err)
 		}
 
-		// Generate job from CLI
-		job, err := cli.GenerateJob(fmt.Sprintf("rainstorm-job-%d", time.Now().Unix()))
+		// Generate job from CLI with unique JobID (timestamp + random for uniqueness)
+		job, err := cli.GenerateJob(fmt.Sprintf("job-%d-%04d", time.Now().Unix(), time.Now().Nanosecond()%10000))
 		if err != nil {
 			log.Fatalf("Failed to generate job: %v", err)
 		}

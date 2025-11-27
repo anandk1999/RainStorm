@@ -201,7 +201,7 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 	}
 
 	sourceTask := &Task{
-		ID:           "task-source",
+		ID:           fmt.Sprintf("task-%s-source", jobID),
 		OperatorID:   "op-source",
 		Type:         OpSource,
 		Executable:   "csv_source",
@@ -240,7 +240,7 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 			}
 
 			task := &Task{
-				ID:           fmt.Sprintf("task-stage%d-%d", stageIdx+1, taskIdx+1),
+				ID:           fmt.Sprintf("task-%s-stage%d-%d", jobID, stageIdx+1, taskIdx+1),
 				OperatorID:   opID,
 				Type:         OpTransform,
 				Executable:   opConfig.Executable,
@@ -257,14 +257,14 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 	// Create multiple sink tasks to parallelize writes
 	for taskIdx := 0; taskIdx < cli.NtasksPerStage; taskIdx++ {
 		sinkTask := &Task{
-			ID:           fmt.Sprintf("task-sink-%d", taskIdx+1),
+			ID:           fmt.Sprintf("task-%s-sink-%d", jobID, taskIdx+1),
 			OperatorID:   "op-sink",
 			Type:         OpSink,
 			Executable:   "simple_sink",
 			InputStreams: []string{sinkInputStream},
 			Config: map[string]string{
 				"output_file": cli.HyDFSDestFilename,
-				"task_id":     fmt.Sprintf("task-sink-%d", taskIdx+1),
+				"task_id":     fmt.Sprintf("task-%s-sink-%d", jobID, taskIdx+1),
 			},
 		}
 		job.Tasks = append(job.Tasks, sinkTask)
