@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"mime/multipart"
 	"mp4-g02/rainstorm"
 	"net"
@@ -483,17 +484,51 @@ func sendTupleToWorker(addr string, targetTaskID string, tuple *rainstorm.Tuple)
 	url := fmt.Sprintf("http://%s/tuple?task_id=%s", addr, targetTaskID)
 	jsonBytes, _ := json.Marshal(tuple)
 
-	resp, err := http.Post(url, "application/json", bytes.NewReader(jsonBytes))
-	if err != nil {
-		log.Printf("Failed to send tuple to %s: %v", url, err)
-		return
-	}
-	defer resp.Body.Close()
+	// Retry configuration
+	maxRetries := 5
+	baseDelay := 100 * time.Millisecond
+	maxDelay := 2 * time.Second
 
-	log.Printf("Emitted tuple: %s to %s", tuple.ID, targetTaskID)
+	for i := 0; i < maxRetries; i++ {
+		resp, err := http.Post(url, "application/json", bytes.NewReader(jsonBytes))
 
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("Failed to send tuple to %s: status %d", url, resp.StatusCode)
+		shouldRetry := false
+		if err != nil {
+			log.Printf("Failed to send tuple to %s (attempt %d/%d): %v", url, i+1, maxRetries, err)
+			shouldRetry = true
+		} else {
+			defer resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				log.Printf("Emitted tuple: %s to %s", tuple.ID, targetTaskID)
+				return
+			}
+
+			// Retry on 503 (Shutting down) or 500s
+			if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode >= 500 {
+				log.Printf("Failed to send tuple to %s (attempt %d/%d): status %d", url, i+1, maxRetries, resp.StatusCode)
+				shouldRetry = true
+			} else {
+				log.Printf("Failed to send tuple to %s: status %d (non-retriable)", url, resp.StatusCode)
+				return
+			}
+		}
+
+		if shouldRetry {
+			if i == maxRetries-1 {
+				log.Printf("ERROR: Max retries reached for tuple %s to %s. Tuple dropped.", tuple.ID, targetTaskID)
+				return
+			}
+
+			// Exponential backoff with jitter
+			delay := baseDelay * time.Duration(1<<i)
+			if delay > maxDelay {
+				delay = maxDelay
+			}
+			// Add jitter
+			delay += time.Duration(rand.Intn(50)) * time.Millisecond
+
+			time.Sleep(delay)
+		}
 	}
 }
 
