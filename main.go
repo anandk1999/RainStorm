@@ -499,6 +499,7 @@ func NewControlServer(c *Controller, hyServer *hydfs.Server, rainServer *rainsto
 	mux.HandleFunc("/merge", cs.hydfs.HandleMerge)
 	mux.HandleFunc("/ls", cs.hydfs.HandleLs)
 	mux.HandleFunc("/liststore", cs.hydfs.HandleListStore)
+	mux.HandleFunc("/delete", cs.hydfs.HandleDelete)
 
 	// --- MP3 Internal Endpoints ---
 	mux.HandleFunc("/internal/write", cs.hydfs.HandleInternalWrite)
@@ -678,6 +679,13 @@ func runClient(cmd string, controlPort int, args []string) {
 		endpoint = localBase + "/ls?hydfsfile=" + url.QueryEscape(args[0])
 	case "liststore":
 		endpoint = localBase + "/liststore"
+
+	case "delete":
+		if len(args) < 1 {
+			log.Fatal("delete requires arg1=HyDFSfilename")
+		}
+		hydfsFilename := args[0]
+		endpoint = localBase + "/delete?hydfsfile=" + url.QueryEscape(hydfsFilename)
 
 	// --- MP3 Demo Commands ---
 	case "getfromreplica":

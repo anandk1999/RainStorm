@@ -799,6 +799,41 @@ func (s *Server) HandleInternalListFiles(w http.ResponseWriter, r *http.Request)
 	json.NewEncoder(w).Encode(fileIDs)
 }
 
+// HandleDelete handles the 'delete' command
+func (s *Server) HandleDelete(w http.ResponseWriter, r *http.Request) {
+	hydfsFilename := r.URL.Query().Get("hydfsfile")
+	if hydfsFilename == "" {
+		http.Error(w, "Missing 'hydfsfile' query param", http.StatusBadRequest)
+		return
+	}
+	fileID := s.getFileID(hydfsFilename)
+	log.Printf("[HyDFS] Received /delete for %s (ID: %s)", hydfsFilename, fileID)
+
+	// 1. Find replicas
+	replicas := s.ring.GetSuccessors(hydfsFilename, 3)
+
+	// 2. Send delete request to all replicas
+	successCount := 0
+	for _, replica := range replicas {
+		url := s.buildReplicaURL(replica, fmt.Sprintf("/internal/delete?fileid=%s", fileID))
+		req, _ := http.NewRequest(http.MethodPost, url, nil)
+		resp, err := s.Client.Do(req)
+		if err == nil && resp.StatusCode == http.StatusOK {
+			successCount++
+			resp.Body.Close()
+		} else {
+			log.Printf("[HyDFS] Delete failed on replica %s: %v", replica.Address(), err)
+		}
+	}
+
+	if successCount == 0 {
+		http.Error(w, "Failed to delete from any replica", http.StatusInternalServerError)
+		return
+	}
+
+	fmt.Fprintf(w, "File %s deleted from %d replicas.\n", hydfsFilename, successCount)
+}
+
 // HandleInternalWriteMeta overwrites the local metadata with a "golden" version (from merge/read-repair)
 func (s *Server) HandleInternalWriteMeta(w http.ResponseWriter, r *http.Request) {
 	fileID := r.URL.Query().Get("fileid")

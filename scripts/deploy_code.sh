@@ -21,6 +21,8 @@ for vm in $VMS; do
     scp rainstorm/types.go saik2@$vm:mp4-g02/rainstorm/
     scp rainstorm/demo_operators.go saik2@$vm:mp4-g02/rainstorm/
     scp rainstorm/server.go saik2@$vm:mp4-g02/rainstorm/
+    scp rainstorm/cli.go saik2@$vm:mp4-g02/rainstorm/
+    scp rainstorm/logging.go saik2@$vm:mp4-g02/rainstorm/
     scp hydfs/server.go saik2@$vm:mp4-g02/hydfs/
     scp cmd/task_runner/main.go saik2@$vm:mp4-g02/cmd/task_runner/
     scp cmd/task_runner/source.go saik2@$vm:mp4-g02/cmd/task_runner/

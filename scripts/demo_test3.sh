@@ -36,6 +36,11 @@ if [ $? -ne 0 ]; then
 fi
 echo "✓ Dataset uploaded"
 
+# Delete output file if it exists (to prevent appending)
+echo "[1.5] Deleting old output file output3.txt..."
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd delete output3.txt" || true
+
+
 # Create job with autoscaling enabled
 # Stage 1: filter by pattern, Stage 2: transform (extract fields 1-3)
 # Command format matches demo_test2 (rainstorm localhost:18080 ...)
