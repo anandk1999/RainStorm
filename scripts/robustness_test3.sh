@@ -49,7 +49,7 @@ echo "[2] Creating Autoscaling Filter & Transform job..."
 # Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
 # Note: Exactly-once is DISABLED for autoscaling as per spec
 # Changed Ntasks_per_stage from 3 to 1 to allow natural scaling up
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 1 filter \"pattern=$PATTERN\" transform_fields \"1,2,3\" dataset2.csv output_robust3.txt 0 1 $INPUT_RATE $LOW_WATERMARK $HIGH_WATERMARK"
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN\" transform_fields \"1,2,3\" dataset2.csv output_robust3.txt 0 1 $INPUT_RATE $LOW_WATERMARK $HIGH_WATERMARK"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start RainStorm job"
     exit 1

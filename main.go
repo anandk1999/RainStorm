@@ -521,6 +521,7 @@ func NewControlServer(c *Controller, hyServer *hydfs.Server, rainServer *rainsto
 	mux.HandleFunc("/rainstorm/enable_autoscale", cs.rainstorm.HandleEnableAutoscale)
 	mux.HandleFunc("/rainstorm/list_tasks", cs.rainstorm.HandleListTasks)
 	mux.HandleFunc("/rainstorm/kill_task", cs.rainstorm.HandleKillTask)
+	mux.HandleFunc("/rainstorm/stop_task", cs.rainstorm.HandleStopTask)
 	mux.HandleFunc("/update_task_status", cs.rainstorm.HandleUpdateTaskStatus)
 	mux.HandleFunc("/rainstorm/task_failed", cs.rainstorm.HandleTaskFailed)
 

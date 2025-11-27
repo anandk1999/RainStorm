@@ -227,6 +227,28 @@ func (s *Server) HandleKillTask(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "Kill signal sent to task on %s (PID: %s)\n", vm, pidStr)
 }
 
+// HandleStopTask gracefully stops a task by task_id
+func (s *Server) HandleStopTask(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	taskID := r.URL.Query().Get("task_id")
+	if taskID == "" {
+		http.Error(w, "Missing task_id parameter", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.Worker.StopTask(taskID); err != nil {
+		http.Error(w, fmt.Sprintf("Failed to stop task: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, "Stop signal sent to task %s\n", taskID)
+}
+
 // HandleUpdateTaskStatus updates the status of a task (VM, PID)
 func (s *Server) HandleUpdateTaskStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {

@@ -53,6 +53,10 @@ var (
 	pendingBarriers           map[string]int64   // sourceID -> checkpointID
 	bufferedTuples            []*rainstorm.Tuple // Tuples buffered during barrier alignment
 	upstreamSources           map[string]bool    // Set of upstream task addresses
+
+	// Shutdown state
+	shuttingDown bool
+	shutdownMu   sync.RWMutex
 )
 
 func main() {
@@ -110,8 +114,38 @@ func main() {
 	http.HandleFunc("/set_routing", handleSetRouting)
 	http.HandleFunc("/reset", handleReset)
 	http.HandleFunc("/stop", func(w http.ResponseWriter, r *http.Request) {
-		log.Printf("Received stop signal, flushing buffers...")
+		log.Printf("Received stop signal, initiating graceful shutdown...")
+
+		// 1. Stop accepting new tuples
+		shutdownMu.Lock()
+		shuttingDown = true
+		shutdownMu.Unlock()
+
+		// 2. Flush sinks
 		rainstorm.FlushAllSinks()
+
+		// 3. Wait for unacked tuples to drain (max 5 seconds)
+		timeout := time.After(5 * time.Second)
+		ticker := time.NewTicker(100 * time.Millisecond)
+		defer ticker.Stop()
+
+		drained := false
+		for !drained {
+			select {
+			case <-timeout:
+				log.Printf("Shutdown timeout reached, some tuples may be unacked")
+				drained = true
+			case <-ticker.C:
+				unackedMu.RLock()
+				count := len(unackedTuples)
+				unackedMu.RUnlock()
+				if count == 0 {
+					log.Printf("All tuples acked, proceeding to exit")
+					drained = true
+				}
+			}
+		}
+
 		w.WriteHeader(http.StatusOK)
 		go func() {
 			time.Sleep(100 * time.Millisecond)
@@ -129,6 +163,14 @@ func handleTuple(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
+	shutdownMu.RLock()
+	if shuttingDown {
+		shutdownMu.RUnlock()
+		http.Error(w, "Service Unavailable: Shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	shutdownMu.RUnlock()
 
 	var tuple rainstorm.Tuple
 	if err := json.NewDecoder(r.Body).Decode(&tuple); err != nil {
