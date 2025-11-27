@@ -10,3 +10,7 @@ MP4.CS425.FA25.pdf
 test_block.txt
 test_job.json
 business/
+rainstorm_logs/
+*output*.txt
+*output*.json
+*output*.log

@@ -13,7 +13,7 @@ echo "=== Building mp4-node on all VMs ==="
 
 for vm in $VMS; do
     echo "Building on $vm..."
-    ssh saik2@$vm "cd mp4-g02 && go build -o mp4-node main.go && echo '✓ Build successful on $vm'" &
+    ssh saik2@$vm "cd mp4-g02 && go build -o mp4-node main.go && go build -o task_runner ./cmd/task_runner && echo '✓ Build successful on $vm'" &
 done
 
 wait
