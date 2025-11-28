@@ -252,14 +252,14 @@ func AggregateByKeyOperator(input *Tuple, emit func(*Tuple), config map[string]s
 		aggregatePort = port
 	}
 
-	// Set up flush timer (2 seconds after last tuple)
+	// Set up flush timer (3 seconds after last tuple for continuous output)
 	aggregateTimerMu.Lock()
 	// Reset timer
 	if aggregateTimer != nil {
 		aggregateTimer.Stop()
 	}
-	aggregateTimer = time.AfterFunc(20*time.Second, func() {
-		log.Printf("[Operator] aggregate: flushing after 20s timeout")
+	aggregateTimer = time.AfterFunc(3*time.Second, func() {
+		log.Printf("[Operator] aggregate: flushing after 3s timeout")
 		if err := FlushAggregateResults(aggregateOutput); err != nil {
 			log.Printf("[Operator] aggregate: flush error: %v", err)
 		}
