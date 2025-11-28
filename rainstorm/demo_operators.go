@@ -191,10 +191,11 @@ func FilterOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
 
 // AggregateByKeyOperator groups by Nth column and counts occurrences
 var (
-	aggregateState   = make(map[string]int)
 	aggregateMu      sync.Mutex
-	aggregateTimer   *time.Timer
+	aggregateState   = make(map[string]int)
+	flushedState     = make(map[string]int) // Track last flushed count for each key
 	aggregateTimerMu sync.Mutex
+	aggregateTimer   *time.Timer
 	aggregateOutput  string
 	aggregatePort    string = "18080"
 )
@@ -277,11 +278,24 @@ func FlushAggregateResults(outputFile string) error {
 		return nil
 	}
 
-	// Format output as "key,count"
+	// Only write keys that are new or have been updated since last flush
 	var output bytes.Buffer
+	newOrUpdatedCount := 0
 	for key, count := range aggregateState {
-		output.WriteString(fmt.Sprintf("%s,%d\n", key, count))
+		lastFlushed, wasFlushed := flushedState[key]
+		if !wasFlushed || count != lastFlushed {
+			output.WriteString(fmt.Sprintf("%s,%d\n", key, count))
+			flushedState[key] = count
+			newOrUpdatedCount++
+		}
 	}
+
+	if newOrUpdatedCount == 0 {
+		log.Printf("[Operator] aggregate: no new updates to flush")
+		return nil
+	}
+
+	log.Printf("[Operator] aggregate: flushing %d new/updated keys", newOrUpdatedCount)
 
 	// Write to HyDFS using same logic as WriteOutputOperator
 	sendRequest := func(endpoint string) (*http.Response, error) {

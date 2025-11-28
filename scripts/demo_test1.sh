@@ -44,29 +44,41 @@ if [ $? -ne 0 ]; then
 fi
 echo "✓ Job started"
 
-# Wait for job to process (dataset has 3001 lines, at 100 tuples/sec = ~30 seconds + 2s flush)
-echo "[3] Monitoring continuous output (60 seconds)..."
-echo "Showing output file contents every 10 seconds to demonstrate continuous writes:"
+# Stream output in real-time (check every 1 second for 60 seconds)
+echo "[3] Streaming output in real-time (60 seconds)..."
+echo "Watching for new lines being written to output file..."
+echo "========================================================"
 echo ""
 
-# Monitor for 60 seconds, showing actual content every 5 seconds
-for i in {1..12}; do
-    sleep 5
-    echo "--- At $((i*5)) seconds ---"
-    # Download file and then display it separately
+PREV_LINES=0
+START_TIME=$(date +%s)
+DURATION=60
+
+while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
+    # Download file silently
     ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output1.txt /tmp/output1_check.txt" &>/dev/null
     OUTPUT=$(ssh saik2@$INTRODUCER "cat /tmp/output1_check.txt 2>/dev/null" || echo "")
     
     if [ -n "$OUTPUT" ]; then
-        LINE_COUNT=$(echo "$OUTPUT" | wc -l | tr -d ' ')
-        echo "Lines written: $LINE_COUNT"
-        echo "Sample output (first 5 lines):"
-        echo "$OUTPUT" | head -5
-    else
-        echo "File not yet available (first flush happens at ~3 seconds)"
+        CURR_LINES=$(echo "$OUTPUT" | wc -l | tr -d ' ')
+        
+        # Show only the NEW lines since last check
+        if [ $CURR_LINES -gt $PREV_LINES ]; then
+            NEW_COUNT=$((CURR_LINES - PREV_LINES))
+            ELAPSED=$(($(date +%s) - START_TIME))
+            echo "[t=${ELAPSED}s] +$NEW_COUNT new lines written (total: $CURR_LINES):"
+            echo "$OUTPUT" | tail -n $NEW_COUNT
+            echo ""
+        fi
+        
+        PREV_LINES=$CURR_LINES
     fi
-    echo ""
+    
+    sleep 1
 done
+
+echo "========================================================"
+echo "Streaming complete after 60 seconds"
 
 
 # Download result
