@@ -45,8 +45,29 @@ fi
 echo "✓ Job started"
 
 # Wait for job to process (dataset has 3001 lines, at 100 tuples/sec = ~30 seconds + 2s flush)
-echo "[3] Waiting for job to complete (60 seconds)..."
-sleep 60
+echo "[3] Monitoring continuous output (60 seconds)..."
+echo "Showing output file contents every 10 seconds to demonstrate continuous writes:"
+echo ""
+
+# Monitor for 60 seconds, showing actual content every 5 seconds
+for i in {1..12}; do
+    sleep 5
+    echo "--- At $((i*5)) seconds ---"
+    # Download file and then display it separately
+    ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output1.txt /tmp/output1_check.txt" &>/dev/null
+    OUTPUT=$(ssh saik2@$INTRODUCER "cat /tmp/output1_check.txt 2>/dev/null" || echo "")
+    
+    if [ -n "$OUTPUT" ]; then
+        LINE_COUNT=$(echo "$OUTPUT" | wc -l | tr -d ' ')
+        echo "Lines written: $LINE_COUNT"
+        echo "Sample output (first 5 lines):"
+        echo "$OUTPUT" | head -5
+    else
+        echo "File not yet available (first flush happens at ~3 seconds)"
+    fi
+    echo ""
+done
+
 
 # Download result
 echo "[4] Downloading results from HyDFS..."
