@@ -280,7 +280,7 @@ func (m *Master) removeTaskFromStage(job *Job, operatorID string) {
 	// Send stop signal to worker asynchronously
 	if taskToRemove.VM != "" {
 		go func(vm string, taskID string) {
-			client := &http.Client{Timeout: 10 * time.Second} // Increased timeout for graceful shutdown
+			client := &http.Client{Timeout: 35 * time.Second} // Increased timeout for graceful shutdown
 			// Use stop_task endpoint for graceful shutdown
 			url := fmt.Sprintf("http://%s/rainstorm/stop_task?task_id=%s", vm, taskID)
 			req, _ := http.NewRequest(http.MethodPost, url, nil)

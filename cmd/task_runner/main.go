@@ -125,8 +125,8 @@ func main() {
 		// 2. Flush sinks
 		rainstorm.FlushAllSinks()
 
-		// 3. Wait for unacked tuples to drain (max 5 seconds)
-		timeout := time.After(5 * time.Second)
+		// 3. Wait for unacked tuples to drain (max 30 seconds)
+		timeout := time.After(30 * time.Second)
 		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 
@@ -485,7 +485,7 @@ func sendTupleToWorker(addr string, targetTaskID string, tuple *rainstorm.Tuple)
 	jsonBytes, _ := json.Marshal(tuple)
 
 	// Retry configuration
-	maxRetries := 5
+	maxRetries := 10
 	baseDelay := 100 * time.Millisecond
 	maxDelay := 2 * time.Second
 
