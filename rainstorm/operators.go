@@ -16,6 +16,9 @@ import (
 	"time"
 )
 
+// OperatorRegistry maps operator names to their implementations
+var OperatorRegistry = make(map[string]OperatorFunc)
+
 // CSVSourceOperator reads CSV file from HyDFS or local filesystem and emits tuples at specified rate
 func CSVSourceOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
 	// DEBUG: Log the config we receive
