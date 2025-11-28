@@ -252,31 +252,18 @@ func AggregateByKeyOperator(input *Tuple, emit func(*Tuple), config map[string]s
 		aggregatePort = port
 	}
 
-	// Start periodic flush ticker if not already running
+	// Set up flush timer (3 seconds after last tuple for continuous output)
 	aggregateTimerMu.Lock()
-	if aggregateTimer == nil {
-		aggregateTimer = time.AfterFunc(3*time.Second, func() {
-			// This is a periodic ticker, not a debounce
-			aggregateTimerMu.Lock()
-			aggregateTimer = nil
-			aggregateTimerMu.Unlock()
-
-			log.Printf("[Operator] aggregate: periodic flush")
-			if err := FlushAggregateResults(aggregateOutput); err != nil {
-				log.Printf("[Operator] aggregate: flush error: %v", err)
-			}
-
-			// Schedule next flush
-			aggregateTimerMu.Lock()
-			if aggregateTimer == nil {
-				aggregateTimer = time.AfterFunc(3*time.Second, func() {
-					// Recursive periodic flush
-					FlushAggregateResults(aggregateOutput)
-				})
-			}
-			aggregateTimerMu.Unlock()
-		})
+	// Reset timer
+	if aggregateTimer != nil {
+		aggregateTimer.Stop()
 	}
+	aggregateTimer = time.AfterFunc(3*time.Second, func() {
+		log.Printf("[Operator] aggregate: flushing after 3s timeout")
+		if err := FlushAggregateResults(aggregateOutput); err != nil {
+			log.Printf("[Operator] aggregate: flush error: %v", err)
+		}
+	})
 	aggregateTimerMu.Unlock()
 }
 
