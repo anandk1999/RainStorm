@@ -277,21 +277,23 @@ func (m *Master) removeTaskFromStage(job *Job, operatorID string) {
 
 	log.Printf("[RM] Removing task %s from operator %s", taskToRemove.ID, operatorID)
 
-	// Send stop signal to worker asynchronously
+	// CRITICAL: We must wait for the task to fully stop BEFORE updating routing
+	// Otherwise, upstream tasks get the new routing while the task is still processing,
+	// causing tuple loss
 	if taskToRemove.VM != "" {
-		go func(vm string, taskID string) {
-			client := &http.Client{Timeout: 35 * time.Second} // Increased timeout for graceful shutdown
-			// Use stop_task endpoint for graceful shutdown
-			url := fmt.Sprintf("http://%s/rainstorm/stop_task?task_id=%s", vm, taskID)
-			req, _ := http.NewRequest(http.MethodPost, url, nil)
-			resp, err := client.Do(req)
-			if err != nil {
-				log.Printf("[RM] Failed to stop task: %v", err)
-			} else {
-				resp.Body.Close()
-				log.Printf("[RM] Gracefully stopped task %s on %s", taskID, vm)
-			}
-		}(taskToRemove.VM, taskToRemove.ID)
+		// Send stop signal SYNCHRONOUSLY and wait for it to complete
+		client := &http.Client{Timeout: 35 * time.Second}
+		url := fmt.Sprintf("http://%s/rainstorm/stop_task?task_id=%s", taskToRemove.VM, taskToRemove.ID)
+		req, _ := http.NewRequest(http.MethodPost, url, nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			log.Printf("[RM] Failed to stop task: %v", err)
+			// Even if it failed, continue with removal after a delay
+			time.Sleep(5 * time.Second)
+		} else {
+			resp.Body.Close()
+			log.Printf("[RM] Gracefully stopped task %s on %s", taskToRemove.ID, taskToRemove.VM)
+		}
 	}
 
 	// Remove from job.Tasks
