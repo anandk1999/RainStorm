@@ -232,6 +232,15 @@ func (m *Master) addTaskToStage(job *Job, operatorID string) {
 
 	log.Printf("[RM] Adding task %s to operator %s on worker %s", newTaskID, operatorID, targetWorker)
 
+	// Log autoscale event for demo
+	if m.leaderLogger != nil {
+		avgRate := float64(0)
+		if m.stageMetrics[operatorID] != nil {
+			avgRate = m.stageMetrics[operatorID].AvgInputRate
+		}
+		m.leaderLogger.LogAutoscale("UPSCALE", newTaskID, fmt.Sprintf("avgRate=%.2f tuples/sec exceeds HW=%.2f", avgRate, m.highWatermark))
+	}
+
 	// Send task to worker asynchronously
 	go func(worker string, task *Task) {
 		client := &http.Client{Timeout: 5 * time.Second}
@@ -276,6 +285,15 @@ func (m *Master) removeTaskFromStage(job *Job, operatorID string) {
 	}
 
 	log.Printf("[RM] Removing task %s from operator %s", taskToRemove.ID, operatorID)
+
+	// Log autoscale event for demo
+	if m.leaderLogger != nil {
+		avgRate := float64(0)
+		if m.stageMetrics[operatorID] != nil {
+			avgRate = m.stageMetrics[operatorID].AvgInputRate
+		}
+		m.leaderLogger.LogAutoscale("DOWNSCALE", taskToRemove.ID, fmt.Sprintf("avgRate=%.2f tuples/sec below LW=%.2f", avgRate, m.lowWatermark))
+	}
 
 	// CRITICAL: We must wait for the task to fully stop BEFORE updating routing
 	// Otherwise, upstream tasks get the new routing while the task is still processing,
@@ -785,6 +803,11 @@ func (m *Master) HandleTaskFailure(taskID string) {
 
 	log.Printf("[Master] Reassigning task %s to %s", task.ID, targetWorker)
 
+	// Log task restart for demo
+	if m.leaderLogger != nil {
+		m.leaderLogger.LogTaskRestart(task.ID, currentWorker, targetWorker, "task failure detected")
+	}
+
 	// Send assignment to new worker
 	go func(worker string, t *Task) {
 		client := &http.Client{Timeout: 5 * time.Second}
@@ -898,6 +921,11 @@ func (m *Master) UpdateTaskStatus(taskID, vm string, pid int) {
 				task.VM = vm
 				task.PID = pid
 				log.Printf("[Master] Updated task %s status: VM=%s, PID=%d", taskID, vm, pid)
+
+				// Log task start for demo (includes VM, PID, operator, log file)
+				if m.leaderLogger != nil {
+					m.leaderLogger.LogTaskStart(taskID, vm, task.Executable, pid, task.LogFile)
+				}
 				return
 			}
 		}

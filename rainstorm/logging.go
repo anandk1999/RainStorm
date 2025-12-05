@@ -160,10 +160,10 @@ func (ll *LeaderLogger) LogJobEnd(jobID string) {
 }
 
 // LogTaskStart logs task start
-func (ll *LeaderLogger) LogTaskStart(taskID, vm, operator string, pid int) {
+func (ll *LeaderLogger) LogTaskStart(taskID, vm, operator string, pid int, logFile string) {
 	ll.mu.Lock()
 	defer ll.mu.Unlock()
-	ll.logger.Printf("[TASK_START] Task %s on VM %s (PID %d) with operator %s", taskID, vm, pid, operator)
+	ll.logger.Printf("[TASK_START] Task %s on VM %s (PID %d) with operator %s, log: %s", taskID, vm, pid, operator, logFile)
 }
 
 // LogTaskEnd logs task end

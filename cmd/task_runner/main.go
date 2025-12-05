@@ -195,6 +195,8 @@ func handleTuple(w http.ResponseWriter, r *http.Request) {
 	processedIDsMu.Lock()
 	if processedIDs[tuple.ID] {
 		processedIDsMu.Unlock()
+		// Log duplicate rejection for demo (exactly-once verification)
+		log.Printf("[DUPLICATE_REJECTED] Task %s: Tuple %s already processed", *taskID, tuple.ID)
 		// Already processed, send ACK and skip
 		sendAck(tuple.SourceTaskAddr, tuple.ID)
 		w.WriteHeader(http.StatusOK)
@@ -211,6 +213,8 @@ func handleTuple(w http.ResponseWriter, r *http.Request) {
 
 	// Process tuple through operator with emit callback
 	emitWithMetrics := func(t *rainstorm.Tuple) {
+		// Log output tuple for demo (continuous output verification)
+		log.Printf("[OUTPUT] Task %s emitted tuple: key=%s value=%s", *taskID, t.Key, t.Value)
 		emitTuple(t)
 		metricsMu.Lock()
 		tuplesEmitted++
