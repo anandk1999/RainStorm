@@ -5,8 +5,7 @@
 #
 # PREREQUISITES:
 # 1. You MUST have passwordless SSH access (key-based auth) set up for all VMs.
-# 2. The SSH user MUST have passwordless 'sudo' privileges on the remote VMs.
-# 3. The remote VMs must use 'apt-get' (Debian/Ubuntu) or 'yum' (RHEL/CentOS).
+# 2. Java 11 and wget must already be installed on the VMs (requires sudo once, outside this script).
 #
 
 # --- Configuration ---
@@ -18,7 +17,8 @@ readonly VMS=("${(@f)$(cat hosts.txt)}")
 # 2. Spark Configuration
 readonly SPARK_VERSION="3.5.1"
 readonly HADOOP_VERSION="3"
-readonly INSTALL_DIR="/opt/spark" # Install location on remote VMs
+# Install Spark into the user's home to avoid sudo requirements
+readonly INSTALL_DIR="${HOME}/spark"
 
 # --- End of Configuration ---
 
@@ -39,22 +39,19 @@ run_remote_install() {
         # --- Remote Variables (must be redefined here) ---
         SPARK_VER="3.5.1"
         HADOOP_VER="3"
-        INSTALL_DIR="/opt/spark"
+        INSTALL_DIR="$HOME/spark"
         
         SPARK_FILENAME="spark-${SPARK_VER}-bin-hadoop${HADOOP_VER}"
         SPARK_TGZ="${SPARK_FILENAME}.tgz"
         SPARK_URL="https://archive.apache.org/dist/spark/spark-${SPARK_VER}/${SPARK_TGZ}"
 
-        echo "($HOSTNAME) 1. Updating package lists and installing dependencies..."
-
-        # Detect package manager and install Java 11 + wget
-        if command -v apt-get &> /dev/null; then
-            sudo apt-get update -y > /dev/null
-            sudo apt-get install -y openjdk-11-jdk wget
-        elif command -v yum &> /dev/null; then
-            sudo yum install -y java-11-openjdk-devel wget
-        else
-            echo "($HOSTNAME) ERROR: Neither apt-get nor yum found. Cannot install Java." >&2
+        echo "($HOSTNAME) 1. Checking Java and wget (no sudo path)..."
+        if ! command -v java >/dev/null 2>&1; then
+            echo "($HOSTNAME) ERROR: Java is not installed. Please install OpenJDK 11 manually (sudo required) and rerun." >&2
+            exit 1
+        fi
+        if ! command -v wget >/dev/null 2>&1; then
+            echo "($HOSTNAME) ERROR: wget is not installed. Please install wget manually (sudo required) and rerun." >&2
             exit 1
         fi
 
@@ -62,24 +59,54 @@ run_remote_install() {
         if [ -d "$INSTALL_DIR" ]; then
             echo "($HOSTNAME) Spark directory $INSTALL_DIR already exists. Skipping install."
         else
-            echo "($HOSTNAME) 3. Downloading Spark $SPARK_VER..."
+            echo "($HOSTNAME) 3. Downloading Spark $SPARK_VER (with retry logic)..."
             cd /tmp
             if [ ! -f "$SPARK_TGZ" ]; then
-                wget -q "$SPARK_URL"
+                # Retry logic: up to 3 attempts with exponential backoff
+                ATTEMPT=1
+                MAX_ATTEMPTS=3
+                while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
+                    echo "($HOSTNAME) Download attempt $ATTEMPT of $MAX_ATTEMPTS..."
+                    if wget -T 60 --tries=2 "$SPARK_URL" 2>&1 | grep -v "^--" | grep -v "^Length\|^Saving\|^100%"; then
+                        # Check if file was downloaded successfully
+                        if [ -f "$SPARK_TGZ" ] && tar -tzf "$SPARK_TGZ" > /dev/null 2>&1; then
+                            echo "($HOSTNAME) Download successful and file is valid."
+                            break
+                        else
+                            echo "($HOSTNAME) Downloaded file is corrupted. Retrying..."
+                            rm -f "$SPARK_TGZ"
+                            ATTEMPT=$((ATTEMPT + 1))
+                            if [ $ATTEMPT -le $MAX_ATTEMPTS ]; then
+                                WAIT_TIME=$((ATTEMPT * 5))
+                                echo "($HOSTNAME) Waiting ${WAIT_TIME}s before retry..."
+                                sleep $WAIT_TIME
+                            fi
+                        fi
+                    else
+                        echo "($HOSTNAME) Download failed. Retrying..."
+                        rm -f "$SPARK_TGZ"
+                        ATTEMPT=$((ATTEMPT + 1))
+                        if [ $ATTEMPT -le $MAX_ATTEMPTS ]; then
+                            WAIT_TIME=$((ATTEMPT * 5))
+                            echo "($HOSTNAME) Waiting ${WAIT_TIME}s before retry..."
+                            sleep $WAIT_TIME
+                        fi
+                    fi
+                done
+                
+                if [ ! -f "$SPARK_TGZ" ]; then
+                    echo "($HOSTNAME) ERROR: Failed to download Spark after $MAX_ATTEMPTS attempts." >&2
+                    exit 1
+                fi
             fi
 
             echo "($HOSTNAME) 4. Extracting Spark to $INSTALL_DIR..."
-            sudo mkdir -p "$INSTALL_DIR"
-            sudo tar -xzf "$SPARK_TGZ" -C "$INSTALL_DIR" --strip-components=1
+            mkdir -p "$INSTALL_DIR"
+            tar -xzf "$SPARK_TGZ" -C "$INSTALL_DIR" --strip-components=1
             rm "$SPARK_TGZ" # Clean up tarball
         fi
 
-        echo "($HOSTNAME) 5. Setting system-wide environment variables..."
-        SPARK_PROFILE_SCRIPT="/etc/profile.d/spark.sh"
-        echo "export SPARK_HOME=$INSTALL_DIR" | sudo tee "$SPARK_PROFILE_SCRIPT"
-        echo 'export PATH=$SPARK_HOME/bin:$PATH' | sudo tee -a "$SPARK_PROFILE_SCRIPT"
-
-        echo "($HOSTNAME) 6. Verifying installation..."
+        echo "($HOSTNAME) 5. Verifying installation..."
         
         # We must call the binary by its full path since the new profile
         # script hasn't been sourced by this non-login shell.
