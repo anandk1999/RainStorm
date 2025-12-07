@@ -41,13 +41,19 @@ echo "[2] Starting Spark Streaming application..."
 # Record start time
 START_TIME=$(date +%s)
 
-# Distribute dataset to all nodes (simulating HDFS)
-echo "Distributing dataset to all cluster nodes..."
-while read -r host; do
-    echo "  -> Copying to $host..."
-    scp $INPUT_FILE saik2@$host:~/mp4-g02/
-done < hosts.txt
-echo "✓ Dataset distributed"
+# HDFS Configuration
+HADOOP_HOME="/home/saik2/hadoop"
+HDFS_INPUT="/dataset1.csv"
+
+# Start HDFS and upload data
+echo "Starting HDFS and uploading data..."
+ssh saik2@$INTRODUCER << EOF
+$HADOOP_HOME/sbin/start-dfs.sh
+sleep 5
+$HADOOP_HOME/bin/hdfs dfs -put -f ~/mp4-g02/$INPUT_FILE $HDFS_INPUT
+EOF
+
+echo "✓ Data uploaded to HDFS: $HDFS_INPUT"
 
 # Run Spark application on introducer
 ssh saik2@$INTRODUCER << EOF
@@ -65,7 +71,7 @@ time \$SPARK_HOME/bin/spark-submit \
     --conf spark.default.parallelism=3 \
     --conf spark.streaming.stopGracefullyOnShutdown=true \
     --conf spark.ui.showConsoleProgress=false \
-    $APP_FILE $INPUT_FILE $OUTPUT_FILE "$PATTERN" $COLUMN $BATCH_INTERVAL
+    $APP_FILE "hdfs://fa25-cs425-0201.cs.illinois.edu:9000$HDFS_INPUT" $OUTPUT_FILE "$PATTERN" $COLUMN $BATCH_INTERVAL
 
 echo "Spark application completed at \$(date)"
 EOF
