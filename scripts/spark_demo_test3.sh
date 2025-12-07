@@ -76,6 +76,8 @@ time \$SPARK_HOME/bin/spark-submit \
     --executor-cores 1 \
     --total-executor-cores 10 \
     --conf spark.default.parallelism=3 \
+    --conf spark.streaming.backpressure.enabled=true \
+    --conf spark.streaming.backpressure.initialRate=100 \
     --conf spark.streaming.stopGracefullyOnShutdown=true \
     --conf spark.ui.showConsoleProgress=false \
     $APP_FILE "hdfs://fa25-cs425-0201.cs.illinois.edu:9000$HDFS_INPUT" $OUTPUT_FILE "$PATTERN" "$FIELDS" $BATCH_INTERVAL

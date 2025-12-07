@@ -109,3 +109,35 @@ echo "   Expected: Counts grouped by column $COLUMN for rows matching '$PATTERN'
 echo ""
 echo "✓ Test 1 completed successfully!"
 echo "Check output1_final.txt for detailed results"
+
+# Download metrics
+echo ""
+echo "[7] Downloading metrics..."
+# Find the metrics file (it has a timestamp in the name)
+METRICS_FILE=$(ssh saik2@$INTRODUCER "ls mp4-g02/rainstorm_metrics_*.json | head -n 1")
+if [ -n "$METRICS_FILE" ]; then
+    scp saik2@$INTRODUCER:$METRICS_FILE rainstorm_metrics_1.json
+    if [ $? -eq 0 ]; then
+        echo "✓ Metrics downloaded to rainstorm_metrics_1.json"
+        echo ""
+        echo "[8] Performance Metrics:"
+        echo "----------------------------------------"
+        cat rainstorm_metrics_1.json
+        echo "----------------------------------------"
+        
+        # Cleanup remote metrics file to avoid confusion in next run
+        ssh saik2@$INTRODUCER "rm $METRICS_FILE"
+    else
+        echo "WARNING: Failed to download metrics file"
+    fi
+else
+    echo "WARNING: No metrics file found on leader"
+fi
+
+echo ""
+echo "========================================="
+echo "RainStorm Test 1 Complete"
+echo "Total Duration: ${DURATION}s"
+echo "Output: output1_final.txt"
+echo "Metrics: rainstorm_metrics_1.json"
+echo "========================================="
