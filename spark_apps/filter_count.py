@@ -111,12 +111,18 @@ def main():
     # Track processing time
     start_time = time.time()
     
-    # In cluster mode, use saveAsTextFiles; in local mode, collect to driver
-    output_dir = args['output_file'].replace('.txt', '_parts')
+    # Collect results to driver (works in both local and cluster mode)
+    # Use a mutable container to collect across batches
+    all_results = {}  # key -> count (aggregated across batches)
     
-    # Format as CSV and save
-    formatted = running_counts.map(lambda kv: f"{kv[0]},{kv[1]}")
-    formatted.saveAsTextFiles(output_dir)
+    def collect_batch(rdd):
+        """Collect batch results to driver and aggregate"""
+        if not rdd.isEmpty():
+            batch_results = rdd.collect()
+            for key, count in batch_results:
+                all_results[key] = all_results.get(key, 0) + count
+    
+    running_counts.foreachRDD(collect_batch)
     
     # Start streaming
     print("\nStarting streaming context...")
@@ -134,35 +140,18 @@ def main():
     
     ssc.stop(stopSparkContext=False, stopGraceFully=True)
     
-    # Consolidate output files
-    import glob
-    import os
-    
+    # Write aggregated results to output file
     output_file = args['output_file']
-    print(f"\nConsolidating output to {output_file}")
+    print(f"\nWriting {len(all_results)} aggregated results to {output_file}")
     
-    # Find all part files and merge them
-    with open(output_file, 'w') as outf:
-        part_dirs = sorted(glob.glob(f"{output_dir}-*"))
-        unique_lines = set()
-        for part_dir in part_dirs:
-            part_files = glob.glob(f"{part_dir}/part-*")
-            for pf in part_files:
-                with open(pf, 'r') as inf:
-                    for line in inf:
-                        line = line.strip()
-                        if line and line not in unique_lines:
-                            unique_lines.add(line)
-                            outf.write(line + '\n')
-    
-    # Cleanup part directories
-    import shutil
-    for part_dir in glob.glob(f"{output_dir}-*"):
-        shutil.rmtree(part_dir, ignore_errors=True)
+    with open(output_file, 'w') as f:
+        for key, count in sorted(all_results.items()):
+            f.write(f"{key},{count}\n")
     
     # Print metrics
     print(f"\nApplication completed!")
     print(f"Processing Time: {processing_time:.2f} seconds")
+    print(f"Total unique keys: {len(all_results)}")
     print(f"Output written to: {output_file}")
     
     # Stop SparkContext
