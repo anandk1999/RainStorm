@@ -77,10 +77,16 @@ def main():
     lines_rdd = sc.textFile(args['input_file'])
     
     # Collect all lines to driver to split into batches
-    # (In a real HDFS scenario with textFileStream, we'd monitor a directory, 
-    # but for benchmarking fixed data, we simulate streaming from the loaded RDD)
-    all_lines = lines_rdd.collect()
-    total_lines = len(all_lines)
+    try:
+        all_lines = lines_rdd.collect()
+        total_lines = len(all_lines)
+        print(f"DEBUG: Successfully read {total_lines} lines from {args['input_file']}")
+        if total_lines > 0:
+            print(f"DEBUG: First line: {all_lines[0]}")
+    except Exception as e:
+        print(f"ERROR: Failed to collect lines from RDD: {e}")
+        all_lines = []
+        total_lines = 0
     
     print(f"Total lines in dataset: {total_lines}")
     
@@ -92,8 +98,11 @@ def main():
         batch = all_lines[i:i+batch_size]
         queue.append(sc.parallelize(batch))
     
+    print(f"DEBUG: Created {len(queue)} batches for streaming")
+    
     # Create DStream from queue
-    dstream = ssc.queueStream(queue)
+    # oneAtATime=True means consume one RDD per batch interval
+    dstream = ssc.queueStream(queue, oneAtATime=True)
     
     # Parse and normalize once to avoid repeated split/parse work
     parsed = dstream.map(parse_line)
