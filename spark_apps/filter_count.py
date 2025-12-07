@@ -59,8 +59,10 @@ def main():
     sc = SparkContext(conf=conf)
     ssc = StreamingContext(sc, args['batch_interval'])
     
-    # Enable checkpointing for stateful operations
-    ssc.checkpoint("/tmp/spark_checkpoint")
+    # Note: Skipping checkpointing - not needed for simple per-batch aggregation
+    # If stateful operations are needed, set up HDFS for cluster mode
+    master = sc.master
+    print(f"Running with master: {master}")
     
     # Read input file and create DStream by simulating streaming
     # Since Spark Streaming needs a stream source, we'll use textFileStream
@@ -97,34 +99,24 @@ def main():
     # Stage 2: Extract key and count
     keyed = filtered.map(lambda fields: (extract_key(fields, args['column']), 1))
     
-    # Aggregate by key with running count
+    # Aggregate by key with per-batch count (no checkpoint needed)
     counts = keyed.reduceByKey(lambda a, b: a + b)
     
-    # Update state to maintain running aggregates
-    def update_function(new_values, running_count):
-        return sum(new_values) + (running_count or 0)
-    
-    running_counts = keyed.updateStateByKey(update_function)
+    # Use per-batch counts (stateless - no checkpoint required)
+    running_counts = counts
     
     # Output to console
     running_counts.pprint()
     
-    # Save to output file
+    # Track processing time
     start_time = time.time()
-    output_lines = []
     
-    def collect_output(rdd):
-        """Collect output from each batch"""
-        if not rdd.isEmpty():
-            results = rdd.collect()
-            elapsed = time.time() - start_time
-            print(f"\n[t={elapsed:.1f}s] Batch results:")
-            for key, count in results:
-                line = f"{key},{count}"
-                output_lines.append(line)
-                print(f"  {line}")
+    # In cluster mode, use saveAsTextFiles; in local mode, collect to driver
+    output_dir = args['output_file'].replace('.txt', '_parts')
     
-    running_counts.foreachRDD(collect_output)
+    # Format as CSV and save
+    formatted = running_counts.map(lambda kv: f"{kv[0]},{kv[1]}")
+    formatted.saveAsTextFiles(output_dir)
     
     # Start streaming
     print("\nStarting streaming context...")
@@ -137,15 +129,44 @@ def main():
     except KeyboardInterrupt:
         print("\nStopping due to keyboard interrupt...")
     
-    ssc.stop(stopSparkContext=True, stopGraceFully=True)
+    end_time = time.time()
+    processing_time = end_time - start_time
     
-    # Write final output to file
-    print(f"\nWriting {len(output_lines)} lines to {args['output_file']}")
-    with open(args['output_file'], 'w') as f:
-        for line in output_lines:
-            f.write(line + '\n')
+    ssc.stop(stopSparkContext=False, stopGraceFully=True)
     
-    print("Application completed!")
+    # Consolidate output files
+    import glob
+    import os
+    
+    output_file = args['output_file']
+    print(f"\nConsolidating output to {output_file}")
+    
+    # Find all part files and merge them
+    with open(output_file, 'w') as outf:
+        part_dirs = sorted(glob.glob(f"{output_dir}-*"))
+        unique_lines = set()
+        for part_dir in part_dirs:
+            part_files = glob.glob(f"{part_dir}/part-*")
+            for pf in part_files:
+                with open(pf, 'r') as inf:
+                    for line in inf:
+                        line = line.strip()
+                        if line and line not in unique_lines:
+                            unique_lines.add(line)
+                            outf.write(line + '\n')
+    
+    # Cleanup part directories
+    import shutil
+    for part_dir in glob.glob(f"{output_dir}-*"):
+        shutil.rmtree(part_dir, ignore_errors=True)
+    
+    # Print metrics
+    print(f"\nApplication completed!")
+    print(f"Processing Time: {processing_time:.2f} seconds")
+    print(f"Output written to: {output_file}")
+    
+    # Stop SparkContext
+    sc.stop()
 
 if __name__ == "__main__":
     main()

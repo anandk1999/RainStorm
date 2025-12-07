@@ -31,20 +31,20 @@ BATCH_INTERVAL=1
 
 echo ""
 echo "[1] Preparing dataset on introducer VM..."
-# Ensure dataset is on the introducer
-scp dataset1.csv "$INTRODUCER:~/mp4-g02/"
-echo "✓ Dataset copied"
+# Ensure dataset is on the introducer (use git pull to sync code changes)
+scp dataset1.csv saik2@$INTRODUCER:~/mp4-g02/
+echo "✓ Dataset copied (use 'git pull' on VMs to sync code changes)"
 
 echo ""
 echo "[2] Starting Spark Streaming application..."
-echo "Command: spark-submit --master local[4] $APP_FILE $INPUT_FILE $OUTPUT_FILE $PATTERN $COLUMN $BATCH_INTERVAL"
+echo "Command: spark-submit --master spark://... $APP_FILE $INPUT_FILE $OUTPUT_FILE $PATTERN $COLUMN $BATCH_INTERVAL"
 echo ""
 
 # Record start time
 START_TIME=$(date +%s)
 
 # Run Spark application on introducer
-ssh "$INTRODUCER" << EOF
+ssh saik2@$INTRODUCER << EOF
 cd ~/mp4-g02
 export SPARK_HOME=$SPARK_HOME
 export PATH=\$SPARK_HOME/bin:\$PATH
@@ -52,7 +52,10 @@ export PATH=\$SPARK_HOME/bin:\$PATH
 # Run with timing
 echo "Starting Spark application at \$(date)"
 time \$SPARK_HOME/bin/spark-submit \
-    --master local[3] \
+    --master spark://fa25-cs425-0201.cs.illinois.edu:7077 \
+    --num-executors 10 \
+    --executor-cores 1 \
+    --total-executor-cores 10 \
     --conf spark.default.parallelism=3 \
     --conf spark.streaming.backpressure.enabled=true \
     --conf spark.streaming.backpressure.initialRate=100 \
@@ -72,7 +75,7 @@ echo "✓ Spark application completed in ${DURATION}s"
 
 echo ""
 echo "[3] Downloading results..."
-scp "$INTRODUCER:~/mp4-g02/$OUTPUT_FILE" .
+scp saik2@$INTRODUCER:~/mp4-g02/$OUTPUT_FILE .
 if [ $? -eq 0 ]; then
     echo "✓ Results downloaded to $OUTPUT_FILE"
     echo ""

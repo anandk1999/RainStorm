@@ -57,7 +57,10 @@ export PATH=\$SPARK_HOME/bin:\$PATH
 # Run with timing
 echo "Starting Spark application at \$(date)"
 time \$SPARK_HOME/bin/spark-submit \
-    --master local[3] \
+    --master spark://fa25-cs425-0201.cs.illinois.edu:7077 \
+    --num-executors 10 \
+    --executor-cores 1 \
+    --total-executor-cores 10 \
     --conf spark.default.parallelism=3 \
     --conf spark.streaming.backpressure.enabled=true \
     --conf spark.streaming.backpressure.initialRate=100 \
