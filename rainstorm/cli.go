@@ -186,7 +186,7 @@ func isControlArg(arg string) bool {
 }
 
 // GenerateJob creates a Job from the parsed CLI
-func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
+func (cli *RainStormCLI) GenerateJob(jobID string, masterAddr string) (*Job, error) {
 	job := &Job{
 		ID:    jobID,
 		Name:  "RainStorm CLI Job",
@@ -200,6 +200,7 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 		"skip_header": "false",
 		"job_id":      jobID,
 		"num_stages":  fmt.Sprintf("%d", cli.Nstages),
+		"master_addr": masterAddr,
 	}
 
 	sourceTask := &Task{

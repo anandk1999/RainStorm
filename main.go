@@ -795,7 +795,7 @@ func runClient(cmd string, controlPort int, args []string) {
 		}
 
 		// Generate job from CLI with unique JobID (timestamp + random for uniqueness)
-		job, err := cli.GenerateJob(fmt.Sprintf("job-%d-%04d", time.Now().Unix(), time.Now().Nanosecond()%10000))
+		job, err := cli.GenerateJob(fmt.Sprintf("job-%d-%04d", time.Now().Unix(), time.Now().Nanosecond()%10000), introducerAddr)
 		if err != nil {
 			log.Fatalf("Failed to generate job: %v", err)
 		}
