@@ -412,9 +412,12 @@ func TransformFieldsOperator(input *Tuple, emit func(*Tuple), config map[string]
 	var outputFields []string
 	for _, idx := range fieldIndices {
 		if idx < len(fields) {
-			// Strip commas inside the field to avoid extra separators
-			clean := strings.ReplaceAll(fields[idx], ",", "")
-			outputFields = append(outputFields, clean)
+			field := fields[idx]
+			// If field contains comma, wrap it in double quotes to preserve CSV format
+			if strings.Contains(field, ",") {
+				field = "\"" + field + "\""
+			}
+			outputFields = append(outputFields, field)
 		}
 	}
 
