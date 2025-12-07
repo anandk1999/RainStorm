@@ -21,7 +21,7 @@ def parse_args():
         'input_file': sys.argv[1],
         'output_file': sys.argv[2],
         'pattern': sys.argv[3],
-        'column': int(sys.argv[4]),
+        'column': int(sys.argv[4]) - 1,  # Convert from 1-indexed to 0-indexed
         'batch_interval': int(sys.argv[5])
     }
 
