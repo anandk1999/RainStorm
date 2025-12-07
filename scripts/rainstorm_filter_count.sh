@@ -23,8 +23,8 @@ echo "========================================="
 
 # Upload dataset to HyDFS
 echo "[1] Uploading $DATASET to HyDFS..."
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd delete $DATASET"
 ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd create $DATASET $DATASET"
-# Ignore error if file exists
 
 # Create job
 echo "[2] Starting Job..."

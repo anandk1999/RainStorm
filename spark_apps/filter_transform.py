@@ -165,6 +165,7 @@ def main():
     # processing_time = (last_batch_time - first_batch_time) + batch_interval
     # This accounts for the duration of the stream excluding startup overhead
     if collector.first_update is not None and collector.last_update >= collector.first_update:
+        end_time = collector.last_update
         processing_time = (collector.last_update - collector.first_update) + args['batch_interval']
     else:
         # Fallback if only one batch or something went wrong
