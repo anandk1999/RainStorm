@@ -28,7 +28,7 @@ ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd create $DATASET $DATASET"
 # Create job
 echo "[2] Starting Job..."
 INPUT_RATE=100
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN\" transform_fields \"$FIELDS\" $DATASET output_ft.txt 1 0 $INPUT_RATE 5 10"
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm $INTRODUCER:18080 2 3 filter \"pattern=$PATTERN\" transform_fields \"$FIELDS\" $DATASET output_ft.txt 1 0 $INPUT_RATE 5 10"
 
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start job"

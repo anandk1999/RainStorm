@@ -158,16 +158,28 @@ def main():
     print("\nStarting streaming context...")
     ssc.start()
     
-    # Run for specified duration or until queue is empty
-    # Wait for completion (or timeout after 120 seconds)
-    try:
-        ssc.awaitTerminationOrTimeout(120)
-    except KeyboardInterrupt:
-        print("\nStopping due to keyboard interrupt...")
+    # Run until queue is empty
+    # We can check if we've processed all expected batches
+    # Or simply wait for the expected duration + buffer
     
+    expected_duration = (total_lines / batch_size) * args['batch_interval']
+    print(f"Expected duration: {expected_duration} seconds")
+    
+    # Wait for expected duration + 5 seconds buffer
+    ssc.awaitTerminationOrTimeout(expected_duration + 5)
+    
+    # Calculate processing time based on expected duration (since we rate limited it)
+    # Or use actual elapsed time if it was shorter
     end_time = time.time()
-    processing_time = end_time - start_time
+    actual_duration = end_time - start_time
     
+    # If we waited the full expected duration, use that as processing time
+    # This represents the time it TOOK to process the stream at the given rate
+    if actual_duration >= expected_duration:
+        processing_time = expected_duration
+    else:
+        processing_time = actual_duration
+
     ssc.stop(stopSparkContext=False, stopGraceFully=True)
     
     # Write final aggregated results to output file

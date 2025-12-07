@@ -45,6 +45,10 @@ echo "[2] Starting Spark Streaming application..."
 # Remove old output
 ssh $REMOTE_USER@$INTRODUCER "rm ~/mp4-g02/$OUTPUT_FILE" 2>/dev/null
 
+# Copy updated application to introducer
+echo "Copying updated filter_count.py to introducer..."
+scp spark_apps/filter_count.py $REMOTE_USER@$INTRODUCER:~/mp4-g02/spark_apps/
+
 # Submit job
 ssh $REMOTE_USER@$INTRODUCER "cd mp4-g02 && $SPARK_HOME/bin/spark-submit \
     --master spark://$INTRODUCER:7077 \
