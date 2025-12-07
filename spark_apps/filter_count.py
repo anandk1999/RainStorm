@@ -136,6 +136,7 @@ def main():
     class ResultCollector:
         def __init__(self):
             self.results = {}
+            self.first_update = None
             self.last_update = time.time()
     
     collector = ResultCollector()
@@ -148,7 +149,11 @@ def main():
             print(f"Collected {len(batch_results)} results from batch")
             for key, count in batch_results:
                 collector.results[key] = collector.results.get(key, 0) + count
-            collector.last_update = time.time()
+            
+            current_time = time.time()
+            if collector.first_update is None:
+                collector.first_update = current_time
+            collector.last_update = current_time
             # Also write incrementally to file
             with open(output_file + '.tmp', 'w') as f:
                 for key, count in sorted(collector.results.items()):
@@ -170,11 +175,14 @@ def main():
     # Wait for expected duration + 5 seconds buffer
     ssc.awaitTerminationOrTimeout(expected_duration + 5)
     
-    # Calculate processing time based on last update time
-    # This reflects when the last batch was actually processed
-    end_time = time.time()
-    processing_time = collector.last_update - start_time
-    if processing_time <= 0:
+    # Calculate processing time based on active streaming window
+    # processing_time = (last_batch_time - first_batch_time) + batch_interval
+    # This accounts for the duration of the stream excluding startup overhead
+    if collector.first_update is not None and collector.last_update >= collector.first_update:
+        processing_time = (collector.last_update - collector.first_update) + args['batch_interval']
+    else:
+        # Fallback if only one batch or something went wrong
+        end_time = time.time()
         processing_time = end_time - start_time
 
     ssc.stop(stopSparkContext=False, stopGraceFully=True)
