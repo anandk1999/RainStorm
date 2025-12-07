@@ -101,10 +101,13 @@ def main():
     # Create DStream from queue
     dstream = ssc.queueStream(queue)
     
-    # Stage 1: Filter by pattern and Stage 2: Transform fields (combined)
-    transformed = dstream.map(lambda line: filter_by_pattern_and_extract(line, args['pattern'], args['fields']))
+    # Stage 1: Filter by pattern (on raw line, matching RainStorm behavior)
+    filtered_lines = dstream.filter(lambda line: args['pattern'] in line)
     
-    # Remove None values (non-matching rows)
+    # Stage 2: Transform fields
+    transformed = filtered_lines.map(lambda line: filter_by_pattern_and_extract(line, args['pattern'], args['fields']))
+    
+    # Remove None values (non-matching rows or parse errors)
     transformed = transformed.filter(lambda line: line is not None)
     
     # Output to console

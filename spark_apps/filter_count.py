@@ -104,18 +104,24 @@ def main():
     # oneAtATime=True means consume one RDD per batch interval
     dstream = ssc.queueStream(queue, oneAtATime=True)
     
-    # Parse and normalize once to avoid repeated split/parse work
-    parsed = dstream.map(parse_line)
-    parsed = parsed.filter(lambda fields: len(fields) > args['column'])
-
-    # Stage 1: Filter by pattern
-    filtered = parsed.filter(lambda fields: filter_by_pattern(fields, args['pattern'], args['column']))
+    # Stage 1: Filter by pattern (on raw line, matching RainStorm behavior)
+    # RainStorm checks if pattern exists anywhere in the line
+    filtered_lines = dstream.filter(lambda line: args['pattern'] in line)
     
-    # Stage 2: Extract key and count
-    keyed = filtered.map(lambda fields: (extract_key(fields, args['column']), 1))
+    # Parse lines
+    parsed = filtered_lines.map(parse_line)
     
-    # Aggregate by key with per-batch count (no checkpoint needed)
-    counts = keyed.reduceByKey(lambda a, b: a + b)
+    # Stage 2: Count by key (column)
+    keyed = parsed.map(lambda fields: extract_key(fields, args['column']))
+    
+    # Filter out empty keys
+    keyed = keyed.filter(lambda kv: kv != "")
+    
+    # Map to (key, 1)
+    pairs = keyed.map(lambda k: (k, 1))
+    
+    # Reduce by key to count
+    counts = pairs.reduceByKey(lambda a, b: a + b)
     
     # Use per-batch counts (stateless - no checkpoint required)
     running_counts = counts
