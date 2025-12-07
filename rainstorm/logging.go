@@ -159,6 +159,18 @@ func (ll *LeaderLogger) LogJobEnd(jobID string) {
 	ll.logger.Printf("[JOB_END] Job %s completed", jobID)
 }
 
+// LogJobMetrics logs final job performance metrics
+func (ll *LeaderLogger) LogJobMetrics(metrics *JobMetrics) {
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	ll.logger.Printf("[JOB_METRICS] JobID=%s ProcessingTimeMs=%d Throughput=%.2f tuples/sec TotalTuples=%d InputRate=%.2f",
+		metrics.JobID,
+		metrics.TotalProcessingTimeMs,
+		metrics.ThroughputTuplesPerSec,
+		metrics.TotalTuplesProcessed,
+		metrics.InputRate)
+}
+
 // LogTaskStart logs task start
 func (ll *LeaderLogger) LogTaskStart(taskID, vm, operator string, pid int, logFile string) {
 	ll.mu.Lock()

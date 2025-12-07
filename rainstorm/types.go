@@ -84,6 +84,9 @@ type Job struct {
 	StartTime time.Time
 	Status    string
 
+	// Performance metrics
+	Metrics *JobMetrics
+
 	// Logging
 	LogBuffer   []string
 	LogBufferMu sync.Mutex
@@ -105,6 +108,20 @@ type TaskMetrics struct {
 	TuplesEmitted  int64
 	LastUpdate     time.Time
 	InputRate      float64 // Tuples per second
+}
+
+// JobMetrics tracks performance metrics for the entire job (for comparing with Spark)
+type JobMetrics struct {
+	JobID                  string    `json:"job_id"`
+	StartTime              time.Time `json:"start_time"`
+	EndTime                time.Time `json:"end_time"`
+	TotalProcessingTimeMs  int64     `json:"total_processing_time_ms"`
+	TotalTuplesEmitted     int64     `json:"total_tuples_emitted"`
+	TotalTuplesProcessed   int64     `json:"total_tuples_processed"`
+	ThroughputTuplesPerSec float64   `json:"throughput_tuples_per_sec"`
+	InputRate              float64   `json:"input_rate"`
+	NumTasks               int       `json:"num_tasks"`
+	NumStages              int       `json:"num_stages"`
 }
 
 // JobTopology defines the structure of the job

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -118,10 +119,75 @@ func CSVSourceOperator(input *Tuple, emit func(*Tuple), config map[string]string
 		log.Printf("[Operator] csv_source: scanner error: %v", err)
 	}
 
-	elapsed := time.Since(startTime).Seconds()
+	endTime := time.Now()
+	elapsed := endTime.Sub(startTime).Seconds()
 	actualRate := float64(lineNum) / elapsed
 	log.Printf("[Operator] csv_source: completed, emitted %d lines in %.2f seconds (%.2f tuples/sec, target: %.2f)",
 		lineNum, elapsed, actualRate, inputRate)
+
+	// Report completion to master for performance metrics
+	reportSourceComplete(config, startTime, endTime, int64(lineNum), inputRate)
+}
+
+// reportSourceComplete sends completion metrics to the master
+func reportSourceComplete(config map[string]string, startTime, endTime time.Time, tuplesTotal int64, inputRate float64) {
+	jobID := config["job_id"]
+	if jobID == "" {
+		log.Printf("[Operator] csv_source: job_id not in config, skipping metrics report")
+		return
+	}
+
+	masterAddr := config["master_addr"]
+	if masterAddr == "" {
+		// Try to use control port
+		port := config["control_port"]
+		if port == "" {
+			port = "18080"
+		}
+		masterAddr = "localhost:" + port
+	}
+
+	// Get number of stages from config
+	numStages := 2 // Default
+	if numStr := config["num_stages"]; numStr != "" {
+		if n, err := strconv.Atoi(numStr); err == nil {
+			numStages = n
+		}
+	}
+
+	report := struct {
+		JobID       string  `json:"job_id"`
+		TuplesTotal int64   `json:"tuples_total"`
+		StartTimeMs int64   `json:"start_time_ms"`
+		EndTimeMs   int64   `json:"end_time_ms"`
+		InputRate   float64 `json:"input_rate"`
+		NumStages   int     `json:"num_stages"`
+	}{
+		JobID:       jobID,
+		TuplesTotal: tuplesTotal,
+		StartTimeMs: startTime.UnixMilli(),
+		EndTimeMs:   endTime.UnixMilli(),
+		InputRate:   inputRate,
+		NumStages:   numStages,
+	}
+
+	reportJSON, err := json.Marshal(report)
+	if err != nil {
+		log.Printf("[Operator] csv_source: failed to marshal report: %v", err)
+		return
+	}
+
+	url := fmt.Sprintf("http://%s/rainstorm/source_complete", masterAddr)
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post(url, "application/json", bytes.NewReader(reportJSON))
+	if err != nil {
+		log.Printf("[Operator] csv_source: failed to report completion: %v", err)
+		return
+	}
+	defer resp.Body.Close()
+
+	log.Printf("[Operator] csv_source: reported completion to master (job=%s, tuples=%d, time=%dms)",
+		jobID, tuplesTotal, endTime.UnixMilli()-startTime.UnixMilli())
 }
 
 // IdentityOperator passes through input tuples without modification

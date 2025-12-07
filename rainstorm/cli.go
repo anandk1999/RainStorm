@@ -198,6 +198,8 @@ func (cli *RainStormCLI) GenerateJob(jobID string) (*Job, error) {
 		"input_file":  cli.HyDFSSrcDirectory,
 		"input_rate":  fmt.Sprintf("%.2f", cli.InputRate),
 		"skip_header": "false",
+		"job_id":      jobID,
+		"num_stages":  fmt.Sprintf("%d", cli.Nstages),
 	}
 
 	sourceTask := &Task{

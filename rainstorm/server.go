@@ -321,3 +321,20 @@ func (s *Server) HandleTaskFailed(w http.ResponseWriter, r *http.Request) {
 	s.Master.HandleTaskFailure(taskID)
 	w.WriteHeader(http.StatusOK)
 }
+
+// HandleSourceComplete handles source completion reports (Master only)
+func (s *Server) HandleSourceComplete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var report SourceCompleteReport
+	if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	s.Master.HandleSourceComplete(&report)
+	w.WriteHeader(http.StatusOK)
+}

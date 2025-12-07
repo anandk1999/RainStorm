@@ -524,6 +524,7 @@ func NewControlServer(c *Controller, hyServer *hydfs.Server, rainServer *rainsto
 	mux.HandleFunc("/rainstorm/stop_task", cs.rainstorm.HandleStopTask)
 	mux.HandleFunc("/update_task_status", cs.rainstorm.HandleUpdateTaskStatus)
 	mux.HandleFunc("/rainstorm/task_failed", cs.rainstorm.HandleTaskFailed)
+	mux.HandleFunc("/rainstorm/source_complete", cs.rainstorm.HandleSourceComplete)
 
 	mux.HandleFunc("/checkpoint/trigger", cs.rainstorm.HandleCheckpointTrigger)
 	mux.HandleFunc("/checkpoint/ack", cs.rainstorm.HandleCheckpointAck)

@@ -8,6 +8,7 @@ import (
 	"log"
 	"mp4-g02/utils"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 )
@@ -965,6 +966,82 @@ func (m *Master) logMetricsPeriodically(jobID string) {
 		}
 		m.mu.RUnlock()
 	}
+}
+
+// SourceCompleteReport contains the data from a source completion report
+type SourceCompleteReport struct {
+	JobID       string  `json:"job_id"`
+	TuplesTotal int64   `json:"tuples_total"`
+	StartTimeMs int64   `json:"start_time_ms"`
+	EndTimeMs   int64   `json:"end_time_ms"`
+	InputRate   float64 `json:"input_rate"`
+	NumStages   int     `json:"num_stages"`
+}
+
+// HandleSourceComplete is called when the source operator finishes emitting all tuples
+func (m *Master) HandleSourceComplete(report *SourceCompleteReport) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	job, exists := m.jobs[report.JobID]
+	if !exists {
+		log.Printf("[Master] HandleSourceComplete: job %s not found", report.JobID)
+		return
+	}
+
+	// Calculate metrics
+	processingTimeMs := report.EndTimeMs - report.StartTimeMs
+	throughput := float64(0)
+	if processingTimeMs > 0 {
+		throughput = float64(report.TuplesTotal) / (float64(processingTimeMs) / 1000.0)
+	}
+
+	// Create job metrics
+	metrics := &JobMetrics{
+		JobID:                  report.JobID,
+		StartTime:              time.UnixMilli(report.StartTimeMs),
+		EndTime:                time.UnixMilli(report.EndTimeMs),
+		TotalProcessingTimeMs:  processingTimeMs,
+		TotalTuplesEmitted:     report.TuplesTotal,
+		TotalTuplesProcessed:   report.TuplesTotal, // Assuming all emitted are processed
+		ThroughputTuplesPerSec: throughput,
+		InputRate:              report.InputRate,
+		NumTasks:               len(job.Tasks),
+		NumStages:              report.NumStages,
+	}
+
+	// Store metrics in job
+	job.Metrics = metrics
+
+	// Log to leader log
+	if m.leaderLogger != nil {
+		m.leaderLogger.LogJobMetrics(metrics)
+		m.leaderLogger.LogJobEnd(report.JobID)
+	}
+
+	log.Printf("[Master] Job %s completed: ProcessingTime=%dms Throughput=%.2f tuples/sec TotalTuples=%d",
+		report.JobID, processingTimeMs, throughput, report.TuplesTotal)
+
+	// Write metrics to JSON file
+	m.WriteMetricsFile(metrics)
+}
+
+// WriteMetricsFile writes job performance metrics to a JSON file
+func (m *Master) WriteMetricsFile(metrics *JobMetrics) {
+	filename := fmt.Sprintf("rainstorm_metrics_%s.json", metrics.JobID)
+
+	data, err := json.MarshalIndent(metrics, "", "  ")
+	if err != nil {
+		log.Printf("[Master] Failed to marshal metrics: %v", err)
+		return
+	}
+
+	if err := os.WriteFile(filename, data, 0644); err != nil {
+		log.Printf("[Master] Failed to write metrics file: %v", err)
+		return
+	}
+
+	log.Printf("[Master] Metrics written to %s", filename)
 }
 
 // CheckpointCoordinator manages distributed checkpoints
