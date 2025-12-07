@@ -136,6 +136,7 @@ def main():
     class ResultCollector:
         def __init__(self):
             self.results = {}
+            self.last_update = time.time()
     
     collector = ResultCollector()
     output_file = args['output_file']
@@ -147,6 +148,7 @@ def main():
             print(f"Collected {len(batch_results)} results from batch")
             for key, count in batch_results:
                 collector.results[key] = collector.results.get(key, 0) + count
+            collector.last_update = time.time()
             # Also write incrementally to file
             with open(output_file + '.tmp', 'w') as f:
                 for key, count in sorted(collector.results.items()):
@@ -168,17 +170,12 @@ def main():
     # Wait for expected duration + 5 seconds buffer
     ssc.awaitTerminationOrTimeout(expected_duration + 5)
     
-    # Calculate processing time based on expected duration (since we rate limited it)
-    # Or use actual elapsed time if it was shorter
+    # Calculate processing time based on last update time
+    # This reflects when the last batch was actually processed
     end_time = time.time()
-    actual_duration = end_time - start_time
-    
-    # If we waited the full expected duration, use that as processing time
-    # This represents the time it TOOK to process the stream at the given rate
-    if actual_duration >= expected_duration:
-        processing_time = expected_duration
-    else:
-        processing_time = actual_duration
+    processing_time = collector.last_update - start_time
+    if processing_time <= 0:
+        processing_time = end_time - start_time
 
     ssc.stop(stopSparkContext=False, stopGraceFully=True)
     
