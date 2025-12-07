@@ -68,30 +68,15 @@ def main():
     # Since Spark Streaming needs a stream source, we'll use textFileStream
     # or read file and create RDD batches
     
-    # Read input file and create DStream by simulating streaming
-    # Since Spark Streaming needs a stream source, we'll use textFileStream
-    # or read file and create RDD batches
+    # Connect to stream server
+    # In cluster mode, the receiver runs on an executor and connects to the server
+    host = "fa25-cs425-0201.cs.illinois.edu" # Introducer where stream_server runs
+    port = 9999
     
-    # Read entire file locally on driver (since file is only on driver node)
-    # This avoids the need for the file to be on all worker nodes
-    print(f"Reading file {args['input_file']} locally on driver...")
-    with open(args['input_file'], 'r') as f:
-        all_lines = [line.strip() for line in f if line.strip()]
+    print(f"Connecting to stream server at {host}:{port}...")
     
-    total_lines = len(all_lines)
-    
-    print(f"Total lines in dataset: {total_lines}")
-    
-    # Create a queue of RDDs to simulate streaming
-    queue = []
-    batch_size = 100  # Process 100 lines per batch
-    
-    for i in range(0, total_lines, batch_size):
-        batch = all_lines[i:i+batch_size]
-        queue.append(sc.parallelize(batch))
-    
-    # Create DStream from queue
-    dstream = ssc.queueStream(queue)
+    # Create DStream from socket
+    dstream = ssc.socketTextStream(host, port)
     
     # Parse and normalize once to avoid repeated split/parse work
     parsed = dstream.map(parse_line)

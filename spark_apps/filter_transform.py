@@ -73,28 +73,15 @@ def main():
     # Since Spark Streaming needs a stream source, we'll use textFileStream
     # or read file and create RDD batches
     
-    # Read entire file locally on driver (since file is only on driver node)
-    print(f"Reading file {args['input_file']} locally on driver...")
-    with open(args['input_file'], 'r') as f:
-        all_lines = [line.strip() for line in f if line.strip()]
+    # Connect to stream server
+    # In cluster mode, the receiver runs on an executor and connects to the server
+    host = "fa25-cs425-0201.cs.illinois.edu" # Introducer where stream_server runs
+    port = 9999
     
-    total_lines = len(all_lines)
+    print(f"Connecting to stream server at {host}:{port}...")
     
-    print(f"Total lines in dataset: {total_lines}")
-    
-    # Keep raw lines for CSV processing (don't pre-parse)
-    raw_lines = all_lines
-    
-    # Create batches for streaming
-    queue = []
-    batch_size = 100
-    
-    for i in range(0, len(raw_lines), batch_size):
-        batch = raw_lines[i:i+batch_size]
-        queue.append(sc.parallelize(batch))
-    
-    # Create DStream
-    dstream = ssc.queueStream(queue)
+    # Create DStream from socket
+    dstream = ssc.socketTextStream(host, port)
     
     # Stage 1: Filter by pattern and Stage 2: Transform fields (combined)
     transformed = dstream.map(lambda line: filter_by_pattern_and_extract(line, args['pattern'], args['fields']))
