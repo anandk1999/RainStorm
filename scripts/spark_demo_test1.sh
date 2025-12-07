@@ -84,6 +84,7 @@ echo ""
 echo "✓ Spark application completed in ${DURATION}s"
 
 echo ""
+echo ""
 echo "[3] Downloading results..."
 scp saik2@$INTRODUCER:~/mp4-g02/$OUTPUT_FILE .
 if [ $? -eq 0 ]; then
@@ -100,9 +101,25 @@ else
     exit 1
 fi
 
+# Download metrics
+echo ""
+echo "[5] Downloading metrics..."
+scp saik2@$INTRODUCER:~/mp4-g02/spark_metrics_1.json .
+if [ $? -eq 0 ]; then
+    echo "✓ Metrics downloaded to spark_metrics_1.json"
+    echo ""
+    echo "[6] Performance Metrics:"
+    echo "----------------------------------------"
+    cat spark_metrics_1.json
+    echo "----------------------------------------"
+else
+    echo "WARNING: Failed to download metrics file"
+fi
+
 echo ""
 echo "========================================="
 echo "Spark Test 1 Complete"
 echo "Total Duration: ${DURATION}s"
 echo "Output: $OUTPUT_FILE"
+echo "Metrics: spark_metrics_1.json"
 echo "========================================="

@@ -162,7 +162,36 @@ def main():
     if os.path.exists(output_file + '.tmp'):
         os.remove(output_file + '.tmp')
     
+    # Calculate metrics
+    end_time = time.time()
+    processing_time = end_time - start_time
+    throughput = total_lines / processing_time if processing_time > 0 else 0
+    
+    # Generate metrics JSON
+    import json
+    import datetime
+    
+    metrics = {
+        "job_id": f"spark-filter-transform-{int(time.time())}",
+        "start_time": datetime.datetime.fromtimestamp(start_time).isoformat(),
+        "end_time": datetime.datetime.fromtimestamp(end_time).isoformat(),
+        "total_processing_time_ms": int(processing_time * 1000),
+        "total_tuples_emitted": total_lines,  # Input lines
+        "total_tuples_processed": total_lines, # We processed all input lines
+        "throughput_tuples_per_sec": throughput,
+        "input_rate": total_lines / processing_time if processing_time > 0 else 0, # Effective rate
+        "num_tasks": 10, # Configured in script
+        "num_stages": 2
+    }
+    
+    metrics_file = f"spark_metrics_3.json"
+    with open(metrics_file, 'w') as f:
+        json.dump(metrics, f, indent=4)
+    
     print("Application completed!")
+    print(f"Processing Time: {processing_time:.2f} seconds")
+    print(f"Throughput: {throughput:.2f} tuples/sec")
+    print(f"Metrics written to: {metrics_file}")
 
 if __name__ == "__main__":
     main()

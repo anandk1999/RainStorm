@@ -91,8 +91,9 @@ echo ""
 echo "✓ Spark application completed in ${DURATION}s"
 
 echo ""
+echo ""
 echo "[3] Downloading results..."
-scp "$REMOTE_USER@$INTRODUCER:~/mp4-g02/$OUTPUT_FILE" .
+scp saik2@$INTRODUCER:~/mp4-g02/$OUTPUT_FILE .
 if [ $? -eq 0 ]; then
     echo "✓ Results downloaded to $OUTPUT_FILE"
     echo ""
@@ -107,9 +108,25 @@ else
     exit 1
 fi
 
+# Download metrics
+echo ""
+echo "[5] Downloading metrics..."
+scp saik2@$INTRODUCER:~/mp4-g02/spark_metrics_3.json .
+if [ $? -eq 0 ]; then
+    echo "✓ Metrics downloaded to spark_metrics_3.json"
+    echo ""
+    echo "[6] Performance Metrics:"
+    echo "----------------------------------------"
+    cat spark_metrics_3.json
+    echo "----------------------------------------"
+else
+    echo "WARNING: Failed to download metrics file"
+fi
+
 echo ""
 echo "========================================="
 echo "Spark Test 3 Complete"
 echo "Total Duration: ${DURATION}s"
 echo "Output: $OUTPUT_FILE"
+echo "Metrics: spark_metrics_3.json"
 echo "========================================="
