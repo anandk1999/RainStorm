@@ -69,15 +69,21 @@ def main():
     sc = SparkContext(conf=conf)
     ssc = StreamingContext(sc, args['batch_interval'])
     
-    # Read input file
-    lines_rdd = sc.textFile(args['input_file'])
-    all_lines = lines_rdd.collect()
+    # Read input file and create DStream by simulating streaming
+    # Since Spark Streaming needs a stream source, we'll use textFileStream
+    # or read file and create RDD batches
+    
+    # Read entire file locally on driver (since file is only on driver node)
+    print(f"Reading file {args['input_file']} locally on driver...")
+    with open(args['input_file'], 'r') as f:
+        all_lines = [line.strip() for line in f if line.strip()]
+    
     total_lines = len(all_lines)
     
     print(f"Total lines in dataset: {total_lines}")
     
     # Keep raw lines for CSV processing (don't pre-parse)
-    raw_lines = [line for line in all_lines if len(line) > 0]
+    raw_lines = all_lines
     
     # Create batches for streaming
     queue = []
@@ -101,7 +107,14 @@ def main():
     
     # Collect output
     start_time = time.time()
-    output_lines = []
+    
+    # Use a class to hold mutable state (works around closure serialization issues)
+    class ResultCollector:
+        def __init__(self):
+            self.lines = []
+    
+    collector = ResultCollector()
+    output_file = args['output_file']
     
     def collect_output(rdd):
         """Collect output from each batch"""
@@ -110,7 +123,12 @@ def main():
             elapsed = time.time() - start_time
             print(f"\n[t={elapsed:.1f}s] Batch with {len(results)} lines")
             for line in results:
-                output_lines.append(line)
+                collector.lines.append(line)
+            
+            # Incrementally write to tmp file
+            with open(output_file + '.tmp', 'a') as f:
+                for line in results:
+                    f.write(line + '\n')
     
     transformed.foreachRDD(collect_output)
     
@@ -126,10 +144,15 @@ def main():
     ssc.stop(stopSparkContext=True, stopGraceFully=True)
     
     # Write output
-    print(f"\nWriting {len(output_lines)} lines to {args['output_file']}")
+    print(f"\nWriting {len(collector.lines)} lines to {args['output_file']}")
     with open(args['output_file'], 'w') as f:
-        for line in output_lines:
+        for line in collector.lines:
             f.write(line + '\n')
+    
+    # Cleanup temp file
+    import os
+    if os.path.exists(output_file + '.tmp'):
+        os.remove(output_file + '.tmp')
     
     print("Application completed!")
 

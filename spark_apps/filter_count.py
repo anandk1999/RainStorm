@@ -68,12 +68,16 @@ def main():
     # Since Spark Streaming needs a stream source, we'll use textFileStream
     # or read file and create RDD batches
     
-    # Read entire file
-    lines_rdd = sc.textFile(args['input_file'])
+    # Read input file and create DStream by simulating streaming
+    # Since Spark Streaming needs a stream source, we'll use textFileStream
+    # or read file and create RDD batches
     
-    # For true streaming simulation, we need to split into batches
-    # Collect all lines
-    all_lines = lines_rdd.collect()
+    # Read entire file locally on driver (since file is only on driver node)
+    # This avoids the need for the file to be on all worker nodes
+    print(f"Reading file {args['input_file']} locally on driver...")
+    with open(args['input_file'], 'r') as f:
+        all_lines = [line.strip() for line in f if line.strip()]
+    
     total_lines = len(all_lines)
     
     print(f"Total lines in dataset: {total_lines}")
