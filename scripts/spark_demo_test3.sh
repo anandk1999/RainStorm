@@ -3,6 +3,12 @@
 # Run Spark Filter & Transform Application (equivalent to demo_test3)
 # Usage: ./spark_demo_test3.sh <pattern> <fields>
 
+# Source .env for REMOTE_USER
+if [ -f "$(dirname "$0")/.env" ]; then
+    source "$(dirname "$0")/.env"
+fi
+REMOTE_USER=${REMOTE_USER:-pnj2}
+
 if [ "$#" -ne 2 ]; then
     echo "Usage: $0 <pattern> <fields>"
     echo "Example: $0 'pattern' '1,2,3'"
@@ -31,7 +37,7 @@ BATCH_INTERVAL=1
 
 echo ""
 echo "[1] Preparing dataset on introducer VM..."
-scp dataset2.csv "$INTRODUCER:~/mp4-g02/"
+scp dataset2.csv "$REMOTE_USER@$INTRODUCER:~/mp4-g02/"
 echo "✓ Dataset copied"
 
 echo ""
@@ -43,7 +49,7 @@ echo ""
 START_TIME=$(date +%s)
 
 # Run Spark application on introducer
-ssh "$INTRODUCER" << EOF
+ssh $REMOTE_USER@$INTRODUCER << EOF
 cd ~/mp4-g02
 export SPARK_HOME=$SPARK_HOME
 export PATH=\$SPARK_HOME/bin:\$PATH
@@ -51,7 +57,10 @@ export PATH=\$SPARK_HOME/bin:\$PATH
 # Run with timing
 echo "Starting Spark application at \$(date)"
 time \$SPARK_HOME/bin/spark-submit \
-    --master local[4] \
+    --master local[3] \
+    --conf spark.default.parallelism=3 \
+    --conf spark.streaming.backpressure.enabled=true \
+    --conf spark.streaming.backpressure.initialRate=100 \
     --conf spark.streaming.stopGracefullyOnShutdown=true \
     --conf spark.ui.showConsoleProgress=false \
     $APP_FILE $INPUT_FILE $OUTPUT_FILE "$PATTERN" "$FIELDS" $BATCH_INTERVAL
@@ -68,7 +77,7 @@ echo "✓ Spark application completed in ${DURATION}s"
 
 echo ""
 echo "[3] Downloading results..."
-scp "saik2@$INTRODUCER:~/mp4-g02/$OUTPUT_FILE" .
+scp "$REMOTE_USER@$INTRODUCER:~/mp4-g02/$OUTPUT_FILE" .
 if [ $? -eq 0 ]; then
     echo "✓ Results downloaded to $OUTPUT_FILE"
     echo ""

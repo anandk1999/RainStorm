@@ -52,7 +52,10 @@ export PATH=\$SPARK_HOME/bin:\$PATH
 # Run with timing
 echo "Starting Spark application at \$(date)"
 time \$SPARK_HOME/bin/spark-submit \
-    --master local[4] \
+    --master local[3] \
+    --conf spark.default.parallelism=3 \
+    --conf spark.streaming.backpressure.enabled=true \
+    --conf spark.streaming.backpressure.initialRate=100 \
     --conf spark.streaming.stopGracefullyOnShutdown=true \
     --conf spark.ui.showConsoleProgress=false \
     $APP_FILE $INPUT_FILE $OUTPUT_FILE "$PATTERN" $COLUMN $BATCH_INTERVAL

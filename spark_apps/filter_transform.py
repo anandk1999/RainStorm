@@ -7,6 +7,7 @@ Equivalent to RainStorm demo_test3 (Filter + Transform fields)
 import sys
 import time
 import csv
+import io
 from pyspark import SparkConf, SparkContext
 from pyspark.streaming import StreamingContext
 
@@ -21,7 +22,7 @@ def parse_args():
         'input_file': sys.argv[1],
         'output_file': sys.argv[2],
         'pattern': sys.argv[3],
-        'fields': [int(x) for x in sys.argv[4].split(',')],
+        'fields': [int(x) - 1 for x in sys.argv[4].split(',')],  # Convert from 1-indexed to 0-indexed
         'batch_interval': int(sys.argv[5])
     }
 
@@ -32,18 +33,26 @@ def parse_line(line):
     except Exception:
         return []
 
-def filter_by_pattern(fields, pattern):
-    """Filter CSV rows by pattern in any field (case-sensitive per demo rules)."""
-    row_text = ','.join(fields)
-    return pattern in row_text
-
-def transform_fields(fields, field_indices):
-    """Extract and transform specified fields (0-indexed)."""
+def filter_by_pattern_and_extract(line, pattern, field_indices):
+    """Filter CSV line by pattern and extract specified fields, preserving quotes."""
     try:
-        selected = [fields[i].strip() for i in field_indices if i < len(fields)]
-        return ','.join(selected)
+        fields = parse_line(line)
+        if not fields:
+            return None
+        
+        # Check if pattern exists in the row
+        row_text = ','.join(fields)
+        if pattern not in row_text:
+            return None
+        
+        # Extract selected fields (0-indexed) and write back as CSV
+        selected = [fields[i] for i in field_indices if i < len(fields)]
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(selected)
+        return output.getvalue().rstrip('\r\n')  # Remove newline added by writer
     except Exception:
-        return ""
+        return None
 
 def main():
     args = parse_args()
@@ -52,7 +61,7 @@ def main():
     print(f"Input: {args['input_file']}")
     print(f"Output: {args['output_file']}")
     print(f"Pattern: {args['pattern']}")
-    print(f"Fields: {args['fields']}")
+    print(f"Fields (1-indexed from user): Columns mapping to array indices {args['fields']}")
     print(f"Batch Interval: {args['batch_interval']}s")
     
     # Configure Spark
@@ -67,29 +76,25 @@ def main():
     
     print(f"Total lines in dataset: {total_lines}")
     
-    # Parse lines once to avoid repeated parsing
-    parsed_lines = [parse_line(line) for line in all_lines]
-    parsed_lines = [fields for fields in parsed_lines if len(fields) > 0]
+    # Keep raw lines for CSV processing (don't pre-parse)
+    raw_lines = [line for line in all_lines if len(line) > 0]
     
     # Create batches for streaming
     queue = []
     batch_size = 100
     
-    for i in range(0, len(parsed_lines), batch_size):
-        batch = parsed_lines[i:i+batch_size]
+    for i in range(0, len(raw_lines), batch_size):
+        batch = raw_lines[i:i+batch_size]
         queue.append(sc.parallelize(batch))
     
     # Create DStream
     dstream = ssc.queueStream(queue)
     
-    # Stage 1: Filter by pattern
-    filtered = dstream.filter(lambda fields: filter_by_pattern(fields, args['pattern']))
+    # Stage 1: Filter by pattern and Stage 2: Transform fields (combined)
+    transformed = dstream.map(lambda line: filter_by_pattern_and_extract(line, args['pattern'], args['fields']))
     
-    # Stage 2: Transform fields
-    transformed = filtered.map(lambda fields: transform_fields(fields, args['fields']))
-    
-    # Remove empty lines
-    transformed = transformed.filter(lambda line: len(line) > 0)
+    # Remove None values (non-matching rows)
+    transformed = transformed.filter(lambda line: line is not None)
     
     # Output to console
     transformed.pprint()
