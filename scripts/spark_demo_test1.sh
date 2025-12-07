@@ -41,16 +41,13 @@ echo "[2] Starting Spark Streaming application..."
 # Record start time
 START_TIME=$(date +%s)
 
-# Start stream server on introducer in background
-echo "Starting stream server on introducer..."
-ssh saik2@$INTRODUCER << EOF
-cd ~/mp4-g02
-nohup python3 spark_apps/stream_server.py $INPUT_FILE 9999 --rate 100 > stream_server.log 2>&1 &
-echo \$! > stream_server.pid
-EOF
-
-# Give server a moment to start
-sleep 2
+# Distribute dataset to all nodes (simulating HDFS)
+echo "Distributing dataset to all cluster nodes..."
+while read -r host; do
+    echo "  -> Copying to $host..."
+    scp $INPUT_FILE saik2@$host:~/mp4-g02/
+done < hosts.txt
+echo "✓ Dataset distributed"
 
 # Run Spark application on introducer
 ssh saik2@$INTRODUCER << EOF
@@ -60,7 +57,6 @@ export PATH=\$SPARK_HOME/bin:\$PATH
 
 # Run with timing
 echo "Starting Spark application at \$(date)"
-# Note: Input file arg is ignored by socket stream app but kept for arg parsing compatibility
 time \$SPARK_HOME/bin/spark-submit \
     --master spark://fa25-cs425-0201.cs.illinois.edu:7077 \
     --num-executors 10 \
@@ -72,12 +68,6 @@ time \$SPARK_HOME/bin/spark-submit \
     $APP_FILE $INPUT_FILE $OUTPUT_FILE "$PATTERN" $COLUMN $BATCH_INTERVAL
 
 echo "Spark application completed at \$(date)"
-
-# Kill stream server
-if [ -f stream_server.pid ]; then
-    kill \$(cat stream_server.pid)
-    rm stream_server.pid
-fi
 EOF
 
 # Record end time
