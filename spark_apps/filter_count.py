@@ -44,6 +44,12 @@ def extract_key(fields, column_idx):
         return ""
     return fields[column_idx].strip()
 
+class ResultCollector:
+    def __init__(self):
+        self.results = {}
+        self.first_update = None
+        self.last_update = time.time()
+
 def main():
     args = parse_args()
     
@@ -133,11 +139,7 @@ def main():
     start_time = time.time()
     
     # Use a class to hold mutable state (works around closure serialization issues)
-    class ResultCollector:
-        def __init__(self):
-            self.results = {}
-            self.first_update = None
-            self.last_update = time.time()
+
     
     collector = ResultCollector()
     output_file = args['output_file']

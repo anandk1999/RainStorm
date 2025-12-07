@@ -54,6 +54,12 @@ def filter_by_pattern_and_extract(line, pattern, field_indices):
     except Exception:
         return None
 
+class ResultCollector:
+    def __init__(self):
+        self.lines = []
+        self.first_update = None
+        self.last_update = time.time()
+
 def main():
     args = parse_args()
     
@@ -117,11 +123,7 @@ def main():
     start_time = time.time()
     
     # Use a class to hold mutable state (works around closure serialization issues)
-    class ResultCollector:
-        def __init__(self):
-            self.lines = []
-            self.first_update = None
-            self.last_update = time.time()
+
     
     collector = ResultCollector()
     output_file = args['output_file']
