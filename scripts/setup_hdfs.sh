@@ -7,7 +7,7 @@ HADOOP_VERSION="3.3.6"
 HADOOP_TAR="hadoop-${HADOOP_VERSION}.tar.gz"
 HADOOP_URL="https://dlcdn.apache.org/hadoop/common/hadoop-${HADOOP_VERSION}/${HADOOP_TAR}"
 INSTALL_DIR="/home/saik2/hadoop"
-JAVA_HOME="/usr/lib/jvm/java-17-openjdk" # Adjust if needed for your VMs
+JAVA_HOME="/usr/lib/jvm/java-17-openjdk-17.0.17.0.10-1.el9.x86_64" # Correct path from VM check
 
 # Hosts
 NAMENODE="fa25-cs425-0201.cs.illinois.edu"
