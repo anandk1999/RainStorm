@@ -111,16 +111,25 @@ def main():
     # Track processing time
     start_time = time.time()
     
-    # Collect results to driver (works in both local and cluster mode)
-    # Use a mutable container to collect across batches
-    all_results = {}  # key -> count (aggregated across batches)
+    # Use a class to hold mutable state (works around closure serialization issues)
+    class ResultCollector:
+        def __init__(self):
+            self.results = {}
+    
+    collector = ResultCollector()
+    output_file = args['output_file']
     
     def collect_batch(rdd):
         """Collect batch results to driver and aggregate"""
         if not rdd.isEmpty():
             batch_results = rdd.collect()
+            print(f"Collected {len(batch_results)} results from batch")
             for key, count in batch_results:
-                all_results[key] = all_results.get(key, 0) + count
+                collector.results[key] = collector.results.get(key, 0) + count
+            # Also write incrementally to file
+            with open(output_file + '.tmp', 'w') as f:
+                for key, count in sorted(collector.results.items()):
+                    f.write(f"{key},{count}\n")
     
     running_counts.foreachRDD(collect_batch)
     
@@ -140,18 +149,22 @@ def main():
     
     ssc.stop(stopSparkContext=False, stopGraceFully=True)
     
-    # Write aggregated results to output file
-    output_file = args['output_file']
-    print(f"\nWriting {len(all_results)} aggregated results to {output_file}")
+    # Write final aggregated results to output file
+    print(f"\nWriting {len(collector.results)} aggregated results to {output_file}")
     
     with open(output_file, 'w') as f:
-        for key, count in sorted(all_results.items()):
+        for key, count in sorted(collector.results.items()):
             f.write(f"{key},{count}\n")
+    
+    # Cleanup temp file
+    import os
+    if os.path.exists(output_file + '.tmp'):
+        os.remove(output_file + '.tmp')
     
     # Print metrics
     print(f"\nApplication completed!")
     print(f"Processing Time: {processing_time:.2f} seconds")
-    print(f"Total unique keys: {len(all_results)}")
+    print(f"Total unique keys: {len(collector.results)}")
     print(f"Output written to: {output_file}")
     
     # Stop SparkContext
