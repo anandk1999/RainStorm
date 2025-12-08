@@ -88,7 +88,7 @@ while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
     if [ $((ELAPSED % 5)) -eq 0 ] && [ "$ELAPSED" != "$LAST_LOG_TIME" ]; then
         LAST_LOG_TIME=$ELAPSED
         echo ""
-        echo "=========== [Local Log Monitor @ ${ELAPSED}s] ==========="
+        echo "=========== [Local Log Monitor] ==========="
         echo "Last 10 lines from task logs on $WORKER_VM:"
         # Find the most recent log file and tail it
         ssh saik2@$WORKER_VM "tail -n 10 \$(ls -t mp4-g02/rainstorm_logs/task_*.log 2>/dev/null | head -1) 2>/dev/null"
