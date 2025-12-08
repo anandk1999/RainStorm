@@ -1007,8 +1007,6 @@ func (m *Master) HandleSourceComplete(report *SourceCompleteReport) {
 		TotalTuplesProcessed:   report.TuplesTotal, // Assuming all emitted are processed
 		ThroughputTuplesPerSec: throughput,
 		InputRate:              report.InputRate,
-		NumTasks:               len(job.Tasks),
-		NumStages:              report.NumStages,
 	}
 
 	// Store metrics in job
