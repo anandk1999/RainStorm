@@ -52,17 +52,6 @@ func ParseRainStormCLI(args []string) (*RainStormCLI, error) {
 	}
 	cli.NtasksPerStage = ntasks
 
-	// Parse operators
-	// Each operator has: <op_exe> <op_args>
-	// op_args can be in key=value format OR a single positional argument
-	// The tricky part: we need to know when we've consumed all operator specs
-	// and reached the fixed trailing args (src, dest, flags, numbers)
-	//
-	// Strategy: After we parse the operator executable, check the NEXT arg.
-	// - If it contains "=", it's definitely an operator arg in key=value format
-	// - If it looks like one of the NEXT operator names (for multi-stage), skip it
-	// - If we've processed all Nstages operators, it's a fixed arg
-	// - Otherwise, treat it as a positional operator arg
 	idx := 2
 	for i := 0; i < nstages; i++ {
 		if idx >= len(args) {

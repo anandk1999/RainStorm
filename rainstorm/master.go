@@ -296,9 +296,6 @@ func (m *Master) removeTaskFromStage(job *Job, operatorID string) {
 		m.leaderLogger.LogAutoscale("DOWNSCALE", taskToRemove.ID, fmt.Sprintf("avgRate=%.2f tuples/sec below LW=%.2f", avgRate, m.lowWatermark))
 	}
 
-	// CRITICAL: We must wait for the task to fully stop BEFORE updating routing
-	// Otherwise, upstream tasks get the new routing while the task is still processing,
-	// causing tuple loss
 	if taskToRemove.VM != "" {
 		// Send stop signal SYNCHRONOUSLY and wait for it to complete
 		client := &http.Client{Timeout: 35 * time.Second}
@@ -388,8 +385,6 @@ func (m *Master) SubmitJob(job *Job) error {
 
 	log.Printf("Received job submission: %s", job.ID)
 
-	// CRITICAL FIX: Stop all existing jobs before starting new one
-	// This prevents multiple jobs from running concurrently and corrupting results
 	if len(m.jobs) > 0 {
 		log.Printf("[Master] Stopping %d existing jobs before starting new job %s", len(m.jobs), job.ID)
 
