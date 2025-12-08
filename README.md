@@ -1,79 +1,237 @@
-# MP3-G02 — HyDFS Cluster Testbed
+# MP4-G02 — RainStorm Stream Processing System
 
-This repository contains our HyDFS implementation and a set of helper scripts to deploy, run, and measure system behavior across a 10‑VM cluster used for the MP assignment.
+This repository contains our RainStorm distributed stream processing implementation, built on top of HyDFS (MP3) and the failure detector (MP2).
 
-## Quick overview
-- `scripts/cluster.sh` — full cluster orchestration (setup, build, start, stop, clean, cmd, logs, rejoin, leave)
-- `scripts/test*.sh` — test scenarios (test1..test5)
-- `hosts.txt` — list of the cluster hostnames (one per line)
+## Quick Start
 
-## Cluster management: `scripts/cluster.sh`
-This is the recommended, all-in-one tool to operate the cluster.
+### 1. Compile the Code
 
-Common commands (run from repo root):
+```bash
+# Build all binaries (main server, client, task_runner)
+./scripts/build_all.sh
 
-- Start the cluster (VM1 is introducer):
+# Or manually:
+go build -o mp4-g02 .
+go build -o client .
+go build -o task_runner ./cmd/task_runner/
+```
 
-  ./scripts/cluster.sh start
+### 2. Deploy to Cluster
 
-- Stop all daemons:
+```bash
+# Sync code and binaries to all VMs
+./scripts/cluster.sh setup
+```
 
-  ./scripts/cluster.sh stop
+### 3. Start the Cluster
 
-- Clean (stop + remove logs & storage):
+```bash
+# Start all nodes (VM1 is introducer/leader)
+./scripts/cluster.sh start
 
-  ./scripts/cluster.sh clean
+# Start with specific number of VMs (e.g., 5)
+./scripts/cluster.sh start 5
+```
 
-- Run a client command on a specific VM (VM index = line number in `hosts.txt`):
+### 4. Stop the Cluster
 
-  ./scripts/cluster.sh cmd 3 create /tmp/localfile mydfsfile
+```bash
+./scripts/cluster.sh stop
+```
 
-- Tail/grep node logs across the cluster:
+---
 
-  ./scripts/cluster.sh logs "SUSPECT|ERROR|panic|FAILED"
+## Running RainStorm Jobs
 
-- Rejoin a node (useful if a node is missing):
+### Command Format
 
-  ./scripts/cluster.sh rejoin <VM_INDEX>
+```bash
+./client -cmd rainstorm <introducer_addr> \
+    <Nstages> <Ntasks_per_stage> \
+    <op1_exe> <op1_args> ... \
+    <hydfs_src_file> <hydfs_dest_file> \
+    <exactly_once> <autoscale_enabled> \
+    [INPUT_RATE] [LW] [HW]
+```
 
-  `rejoin` kills the old process on that node, clears storage, rebuilds, and starts the daemon joined to the introducer.
+### Parameters
 
-## Tests (test1..test5)
-Each `scripts/test*.sh` has a usage header at the top. Tests generally expect the repo and `client` binary to be present on the VM that will run the client.
+| Parameter | Description |
+|-----------|-------------|
+| `Nstages` | Number of processing stages (1-3) |
+| `Ntasks_per_stage` | Number of parallel tasks per stage |
+| `op_exe` | Operator executable name (filter, transform, count, etc.) |
+| `op_args` | Arguments for the operator |
+| `hydfs_src_file` | Input file in HyDFS |
+| `hydfs_dest_file` | Output file in HyDFS |
+| `exactly_once` | Enable exactly-once semantics (true/false) |
+| `autoscale_enabled` | Enable autoscaling (true/false) |
+| `INPUT_RATE` | Source input rate (tuples/sec) - required if autoscale=true |
+| `LW` | Low watermark for scaling down |
+| `HW` | High watermark for scaling up |
 
-Examples:
+### Example: Filter & Transform (grep + replace)
 
-- Test 1 — create 5 files sequentially (specify VM number and business file numbers):
+```bash
+# 2-stage pipeline: filter lines containing "Traffic", then transform
+./client -cmd rainstorm 172.22.94.193:18080 \
+    2 3 \
+    filter "Traffic" \
+    transform "old_pattern" "new_pattern" \
+    dataset2.csv output.csv \
+    true false
+```
 
-  # Create files using VM1 and business files 10,2,3,4,5
-  ./scripts/test1_create.sh 1 10 2 3 4 5
+### Example: Filter & Count with Autoscaling
 
-  This will create five files in HyDFS using the specified business files.
+```bash
+# 2-stage pipeline with autoscaling enabled
+./client -cmd rainstorm 172.22.94.193:18080 \
+    2 3 \
+    filter "Regulatory" \
+    count "" \
+    dataset1.csv output.csv \
+    false true \
+    100 50 150
+```
 
-- Test 2 — get file and verify replicas (tests file retrieval and replica placement):
+---
 
-  # Get a file using different reader/writer VMs
-  ./scripts/test2_get_and_replicas.sh demo_business_1.txt
+## Demo Scripts
 
-  This tests file retrieval and verifies replica placement on the ring.
+Pre-configured demo tests are available in `scripts/`:
 
-- Test 3 — test re-replication after node failure:
+```bash
+# Demo Test 1: Basic RainStorm job
+./scripts/demo_test1.sh
 
-  # Kill nodes 3 and 5, then verify re-replication of the file
-  ./scripts/test3_rereplication.sh demo_business_1.txt 3 5
+# Demo Test 2: Exactly-once semantics with task failure
+./scripts/demo_test2.sh
 
-  This kills specified nodes and verifies the system properly re-replicates the data.
+# Demo Test 3: Autoscaling demo
+./scripts/demo_test3.sh
+```
 
-- Test 4 — verify append ordering and read-my-writes:
+---
 
-  # From VM1, append business files 5 and 10 to demo_foo.txt
-  ./scripts/test4_append_ordering.sh 1 demo_foo.txt 5 10
+## Monitoring & Debugging
 
-  This verifies append ordering and read-my-writes semantics.
+### List Active Tasks
 
-- Test 5 — multiappend + merge with concurrent clients:
+```bash
+./client -cmd list_tasks <introducer_addr>
+```
 
-  # Run concurrent appends from VMs 1,2,3,4 using business files 5,10,15,20
-  ./scripts/test5_multiappend_merge.sh 1 demo_foo.txt 1 5 2 10 3 15 4 20
+### Kill a Specific Task (for failure testing)
 
-  This tests concurrent appends from multiple clients followed by a merge operation.
+```bash
+./client -cmd kill_task <vm_addr> <pid>
+```
+
+### View Logs
+
+```bash
+# Grep logs across cluster for specific patterns
+./scripts/cluster.sh logs "ERROR|FAILED|panic"
+
+# View task-specific logs (on any VM)
+cat rainstorm_logs/task_*.log
+```
+
+### Distributed Log Query (MP1)
+
+```bash
+./client -cmd grep_logs "pattern"
+```
+
+---
+
+## Running Benchmarks (RainStorm vs Spark)
+
+### Run All Experiments
+
+```bash
+./run_experiments.sh
+```
+
+This runs 4 experiments × 3 runs each for both RainStorm and Spark:
+- Exp1: Dataset1 + Filter & Count
+- Exp2: Dataset1 + Filter & Transform
+- Exp3: Dataset2 + Filter & Count
+- Exp4: Dataset2 + Filter & Transform
+
+### Generate Plots
+
+```bash
+python3 scripts/plot_metrics.py
+```
+
+Output: `benchmark_exp1.png`, `benchmark_exp2.png`, etc.
+
+---
+
+## Project Structure
+
+```
+mp4-g02/
+├── main.go                 # Main server (MP2 + MP3 + MP4)
+├── cmd/
+│   └── task_runner/        # Task runner process
+├── rainstorm/
+│   ├── master.go           # Leader/scheduler logic
+│   ├── worker.go           # Worker task management
+│   ├── operators.go        # Built-in operators
+│   ├── types.go            # Data structures
+│   └── cli.go              # CLI parser
+├── hydfs/                  # HyDFS (MP3)
+├── detectors/              # Failure detector (MP2)
+├── logquerier/             # Log querier (MP1)
+├── scripts/                # Cluster management & tests
+├── spark_apps/             # Spark Streaming applications
+├── experiment_results/     # Benchmark JSON results
+└── hosts.txt               # Cluster VM hostnames
+```
+
+---
+
+## HyDFS Commands (MP3)
+
+```bash
+# Create a file in HyDFS
+./client -cmd create <local_file> <hydfs_file>
+
+# Get a file from HyDFS
+./client -cmd get <hydfs_file> <local_file>
+
+# Append to a file
+./client -cmd append <local_file> <hydfs_file>
+
+# Merge replicas
+./client -cmd merge <hydfs_file>
+
+# List file locations
+./client -cmd ls <hydfs_file>
+
+# List local store
+./client -cmd liststore
+```
+
+---
+
+## Membership Commands (MP2)
+
+```bash
+# List all members
+./client -cmd list_mem
+
+# List members with ring IDs
+./client -cmd list_mem_ids
+
+# Show current node info
+./client -cmd list_self
+
+# Leave the group voluntarily
+./client -cmd leave
+```
+
+---
