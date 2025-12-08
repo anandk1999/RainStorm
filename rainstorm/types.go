@@ -120,8 +120,6 @@ type JobMetrics struct {
 	TotalTuplesProcessed   int64     `json:"total_tuples_processed"`
 	ThroughputTuplesPerSec float64   `json:"throughput_tuples_per_sec"`
 	InputRate              float64   `json:"input_rate"`
-	NumTasks               int       `json:"num_tasks"`
-	NumStages              int       `json:"num_stages"`
 }
 
 // JobTopology defines the structure of the job
