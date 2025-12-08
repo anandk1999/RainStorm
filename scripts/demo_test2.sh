@@ -37,16 +37,12 @@ echo "✓ Dataset uploaded"
 
 # Create job configuration
 echo "[2] Creating Filter & Count job..."
-JOB_CMD="cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output2.txt 1 0 100 5 10"
-JOB_OUTPUT=$(ssh saik2@$INTRODUCER "$JOB_CMD")
-echo "$JOB_OUTPUT"
-
-JOB_ID=$(echo "$JOB_OUTPUT" | grep -o "job-[0-9]*-[0-9]*")
-if [ -z "$JOB_ID" ]; then
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output2.txt 1 0 100 5 10"
+if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start RainStorm job"
     exit 1
 fi
-echo "✓ Job started (ID: $JOB_ID)"
+echo "✓ Job started"
 
 # Wait before injecting failure
 echo "[3] Waiting $DELAY seconds before injecting failure..."
@@ -104,13 +100,13 @@ echo "[6] Waiting for job to complete with recovery (60 seconds)..."
 sleep 60
 
 # Download result
-echo "[7] Downloading results from HyDFS..." # Download and read file in one go to reduce latency
-OUTPUT=$(ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output2.txt /tmp/output2_check.txt >/dev/null 2>&1 && cat /tmp/output2_check.txt" || echo "")
-if [ -z "$OUTPUT" ]; then
-    echo "ERROR: Failed to download results or results are empty"
+echo "[7] Downloading results from HyDFS..."
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output2.txt output2_result.txt"
+if [ $? -ne 0 ]; then
+    echo "ERROR: Failed to download results"
     exit 1
 fi
-echo "$OUTPUT" > output2_result.txt
+scp saik2@$INTRODUCER:mp4-g02/output2_result.txt .
 echo "✓ Results downloaded to output2_result.txt"
 
 # Display results (aggregated)
@@ -132,38 +128,3 @@ echo ""
 echo "✓ Test 2 completed successfully!"
 echo "Check output2_final.txt for detailed results"
 echo "Check rainstorm_logs/ for task restart logs"
-
-# Download metrics
-echo ""
-echo "[10] Downloading metrics..."
-METRICS_FILE="rainstorm_metrics_${JOB_ID}.json"
-
-# Retry loop for metrics file (wait up to 10 seconds)
-FOUND=0
-for i in {1..10}; do
-    if ssh saik2@$INTRODUCER "[ -f mp4-g02/$METRICS_FILE ]"; then
-        FOUND=1
-        break
-    fi
-    echo "Waiting for metrics file... ($i/10)"
-    sleep 1
-done
-
-if [ $FOUND -eq 1 ]; then
-    scp saik2@$INTRODUCER:mp4-g02/$METRICS_FILE rainstorm_metrics_2.json
-    if [ $? -eq 0 ]; then
-        echo "✓ Metrics downloaded to rainstorm_metrics_2.json"
-        echo ""
-        echo "[11] Performance Metrics:"
-        echo "----------------------------------------"
-        cat rainstorm_metrics_2.json
-        echo "----------------------------------------"
-        
-        # Cleanup remote metrics file
-        ssh saik2@$INTRODUCER "rm mp4-g02/$METRICS_FILE"
-    else
-        echo "WARNING: Failed to download metrics file"
-    fi
-else
-    echo "WARNING: Metrics file $METRICS_FILE not found on leader after 10 seconds"
-fi

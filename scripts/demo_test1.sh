@@ -38,16 +38,12 @@ echo "[2] Creating Filter & Count job..."
 # Stage 1: Filter by pattern
 # Stage 2: Aggregate by column N (count)
 # Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
-JOB_CMD="cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output1.txt 1 0 100 5 10"
-JOB_OUTPUT=$(ssh saik2@$INTRODUCER "$JOB_CMD")
-echo "$JOB_OUTPUT"
-
-JOB_ID=$(echo "$JOB_OUTPUT" | grep -o "job-[0-9]*-[0-9]*")
-if [ -z "$JOB_ID" ]; then
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output1.txt 1 0 100 5 10"
+if [ $? -ne 0 ]; then
     echo "ERROR: Failed to start RainStorm job"
     exit 1
 fi
-echo "✓ Job started (ID: $JOB_ID)"
+echo "✓ Job started"
 
 # Stream output in real-time (check every 1 second for 60 seconds)
 echo "[3] Streaming output in real-time (60 seconds)..."
@@ -60,8 +56,9 @@ START_TIME=$(date +%s)
 DURATION=60
 
 while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
-    # Download and read file in one go to reduce latency
-    OUTPUT=$(ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output1.txt /tmp/output1_check.txt >/dev/null 2>&1 && cat /tmp/output1_check.txt" || echo "")
+    # Download file silently
+    ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output1.txt /tmp/output1_check.txt" &>/dev/null
+    OUTPUT=$(ssh saik2@$INTRODUCER "cat /tmp/output1_check.txt 2>/dev/null" || echo "")
     
     if [ -n "$OUTPUT" ]; then
         CURR_LINES=$(echo "$OUTPUT" | wc -l | tr -d ' ')
@@ -78,7 +75,7 @@ while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
         PREV_LINES=$CURR_LINES
     fi
     
-    sleep 0.2
+    sleep 1
 done
 
 echo "========================================================"
@@ -117,21 +114,10 @@ echo "Check output1_final.txt for detailed results"
 # Download metrics
 echo ""
 echo "[7] Downloading metrics..."
-METRICS_FILE="rainstorm_metrics_${JOB_ID}.json"
-
-# Retry loop for metrics file (wait up to 10 seconds)
-FOUND=0
-for i in {1..10}; do
-    if ssh saik2@$INTRODUCER "[ -f mp4-g02/$METRICS_FILE ]"; then
-        FOUND=1
-        break
-    fi
-    echo "Waiting for metrics file... ($i/10)"
-    sleep 1
-done
-
-if [ $FOUND -eq 1 ]; then
-    scp saik2@$INTRODUCER:mp4-g02/$METRICS_FILE rainstorm_metrics_1.json
+# Find the metrics file (it has a timestamp in the name)
+METRICS_FILE=$(ssh saik2@$INTRODUCER "ls mp4-g02/rainstorm_metrics_*.json | head -n 1")
+if [ -n "$METRICS_FILE" ]; then
+    scp saik2@$INTRODUCER:$METRICS_FILE rainstorm_metrics_1.json
     if [ $? -eq 0 ]; then
         echo "✓ Metrics downloaded to rainstorm_metrics_1.json"
         echo ""
@@ -140,13 +126,13 @@ if [ $FOUND -eq 1 ]; then
         cat rainstorm_metrics_1.json
         echo "----------------------------------------"
         
-        # Cleanup remote metrics file
-        ssh saik2@$INTRODUCER "rm mp4-g02/$METRICS_FILE"
+        # Cleanup remote metrics file to avoid confusion in next run
+        ssh saik2@$INTRODUCER "rm $METRICS_FILE"
     else
         echo "WARNING: Failed to download metrics file"
     fi
 else
-    echo "WARNING: Metrics file $METRICS_FILE not found on leader after 10 seconds"
+    echo "WARNING: No metrics file found on leader"
 fi
 
 echo ""

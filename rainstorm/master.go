@@ -503,15 +503,6 @@ func (m *Master) scheduleJob(job *Job, topology *JobTopology) error {
 
 	log.Printf("Scheduling tasks across %d workers: %v", len(aliveWorkers), aliveWorkers)
 
-	// Inject master address into task config so tasks can report back
-	masterAddr := fmt.Sprintf("%s:%d", m.membership.LocalNode.IP, m.controlPort)
-	for _, task := range job.Tasks {
-		if task.Config == nil {
-			task.Config = make(map[string]string)
-		}
-		task.Config["master_addr"] = masterAddr
-	}
-
 	// Build task routing map: OperatorID -> (TaskID -> WorkerAddress)
 	taskRouting := make(map[string]map[string]string)
 	taskToWorker := make(map[string]string) // TaskID -> WorkerAddress
