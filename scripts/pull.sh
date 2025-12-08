@@ -10,7 +10,8 @@ HOSTS_FILE="../hosts.txt"
 for HOST in $(cat $HOSTS_FILE); do
   (
     echo ">>> Pulling new code from repo on $HOST"
-  ssh "$REMOTE_USER@$HOST" "cd mp4-g02 && git pull"
+    # Clean up any untracked binaries that might conflict
+    ssh "$REMOTE_USER@$HOST" "cd mp4-g02 && rm -f task_runner mp4-node && git checkout -- . && git pull"
   ) &
 done
 wait

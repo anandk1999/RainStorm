@@ -2,6 +2,7 @@ hydfs_storage/
 local_test.sh
 **/**/.DS_Store
 mp4-node
+task_runner
 node.log
 test_cluster/
 test_single/
@@ -14,3 +15,4 @@ rainstorm_logs/
 *output*.txt
 *output*.json
 *output*.log
+rainstorm_metrics_*.json

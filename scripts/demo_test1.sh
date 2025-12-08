@@ -49,15 +49,15 @@ fi
 echo "✓ Job started (ID: $JOB_ID)"
 
 
-# Stream output in real-time (check every 1 second for 60 seconds)
-echo "[3] Streaming output in real-time (60 seconds)..."
+# Stream output in real-time (check every 1 second for 30 seconds)
+echo "[3] Streaming output in real-time (30 seconds)..."
 echo "Watching for new lines being written to output file..."
 echo "========================================================"
 echo ""
 
 PREV_LINES=0
 START_TIME=$(date +%s)
-DURATION=60
+DURATION=30
 
 while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
     # Download file silently
@@ -83,7 +83,7 @@ while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
 done
 
 echo "========================================================"
-echo "Streaming complete after 60 seconds"
+echo "Streaming complete after 30 seconds"
 
 
 # Download result
