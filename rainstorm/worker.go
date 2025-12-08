@@ -194,24 +194,25 @@ func (w *Worker) StartTask(task *Task) error {
 
 	w.activeTasks[task.ID] = task
 
-	// Report PID to Master (capture master address to avoid race condition)
+	// Report PID and log file to Master (capture values to avoid race condition)
 	masterAddr := w.masterAddr
 	taskID := task.ID
 	nodeAddr := w.nodeAddress
 	pid := task.PID
+	logFilePath = task.LogFile
 	go func() {
 		if masterAddr == "" {
 			log.Printf("[Worker] Cannot report task %s status: master address not set", taskID)
 			return
 		}
-		url := fmt.Sprintf("http://%s/update_task_status?task_id=%s&vm=%s&pid=%d", masterAddr, taskID, nodeAddr, pid)
+		url := fmt.Sprintf("http://%s/update_task_status?task_id=%s&vm=%s&pid=%d&log_file=%s", masterAddr, taskID, nodeAddr, pid, logFilePath)
 		resp, err := http.Post(url, "application/json", nil)
 		if err != nil {
 			log.Printf("[Worker] Failed to report task status to master: %v", err)
 			return
 		}
 		resp.Body.Close()
-		log.Printf("[Worker] Reported task %s status to master: PID=%d", taskID, pid)
+		log.Printf("[Worker] Reported task %s status to master: PID=%d, LogFile=%s", taskID, pid, logFilePath)
 	}()
 
 	// Monitor process exit

@@ -45,18 +45,27 @@ if [ $? -ne 0 ]; then
 fi
 echo "✓ Job started"
 
-# Stream output in real-time (check every 1 second for 60 seconds)
-echo "[3] Streaming output in real-time (60 seconds)..."
+# Wait briefly for tasks to be scheduled
+echo "[2.5] Waiting for tasks to start..."
+sleep 3
+
+# Stream output in real-time (check every 1 second for 30 seconds)
+echo "[3] Streaming output in real-time (30 seconds)..."
 echo "Watching for new lines being written to output file..."
+echo "Also monitoring local task logs for activity..."
 echo "========================================================"
 echo ""
 
 PREV_LINES=0
 START_TIME=$(date +%s)
-DURATION=60
+DURATION=35
+LAST_LOG_TIME=-1
+
+# We'll monitor logs on VM02 (a worker, not the leader)
+WORKER_VM="fa25-cs425-0202.cs.illinois.edu"
 
 while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
-    # Download file silently
+    # 1. Check HyDFS Output
     ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output1.txt /tmp/output1_check.txt" &>/dev/null
     OUTPUT=$(ssh saik2@$INTRODUCER "cat /tmp/output1_check.txt 2>/dev/null" || echo "")
     
@@ -66,20 +75,32 @@ while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
         # Show only the NEW lines since last check
         if [ $CURR_LINES -gt $PREV_LINES ]; then
             NEW_COUNT=$((CURR_LINES - PREV_LINES))
-            ELAPSED=$(($(date +%s) - START_TIME))
-            echo "[t=${ELAPSED}s] +$NEW_COUNT new lines written (total: $CURR_LINES):"
+            echo "+$NEW_COUNT new lines written to HyDFS (total: $CURR_LINES):"
             echo "$OUTPUT" | tail -n $NEW_COUNT
             echo ""
         fi
         
         PREV_LINES=$CURR_LINES
     fi
+
+    # 2. Check Local Task Log (every 5 seconds)
+    ELAPSED=$(($(date +%s) - START_TIME))
+    if [ $((ELAPSED % 5)) -eq 0 ] && [ "$ELAPSED" != "$LAST_LOG_TIME" ]; then
+        LAST_LOG_TIME=$ELAPSED
+        echo ""
+        echo "=========== [Local Log Monitor @ ${ELAPSED}s] ==========="
+        echo "Last 10 lines from task logs on $WORKER_VM:"
+        # Find the most recent log file and tail it
+        ssh saik2@$WORKER_VM "tail -n 10 \$(ls -t mp4-g02/rainstorm_logs/task_*.log 2>/dev/null | head -1) 2>/dev/null"
+        echo "=================================================="
+        echo ""
+    fi
     
     sleep 1
 done
 
 echo "========================================================"
-echo "Streaming complete after 60 seconds"
+echo "Streaming complete after 30 seconds"
 
 
 # Download result
@@ -114,8 +135,20 @@ echo "Check output1_final.txt for detailed results"
 # Download metrics
 echo ""
 echo "[7] Downloading metrics..."
-# Find the metrics file (it has a timestamp in the name)
-METRICS_FILE=$(ssh saik2@$INTRODUCER "ls mp4-g02/rainstorm_metrics_*.json | head -n 1")
+# Retry loop for metrics file (wait up to 60 seconds)
+echo "Waiting for metrics file to be generated..."
+METRICS_FILE=""
+for i in {1..30}; do
+    METRICS_FILE=$(ssh saik2@$INTRODUCER "ls mp4-g02/rainstorm_metrics_*.json 2>/dev/null | head -n 1")
+    if [ -n "$METRICS_FILE" ]; then
+        break
+    fi
+    sleep 2
+done
+if [ -z "$METRICS_FILE" ]; then
+    echo "DEBUG: Listing all files in mp4-g02 on leader:"
+    ssh saik2@$INTRODUCER "ls -l mp4-g02/"
+fi
 if [ -n "$METRICS_FILE" ]; then
     scp saik2@$INTRODUCER:$METRICS_FILE rainstorm_metrics_1.json
     if [ $? -eq 0 ]; then
@@ -138,7 +171,7 @@ fi
 echo ""
 echo "========================================="
 echo "RainStorm Test 1 Complete"
-echo "Total Duration: ${DURATION}s"
+echo "Total Duration: 30s"
 echo "Output: output1_final.txt"
 echo "Metrics: rainstorm_metrics_1.json"
 echo "========================================="

@@ -78,30 +78,5 @@ echo "Checkpoint entries: $CHECKPOINT_LINES"
 echo "Processed tuples logged: $PROCESSED_LINES"
 echo ""
 
-echo "=============================================="
-echo "How to Explain This to the TA"
-echo "=============================================="
-cat << 'EXPLANATION'
-The exactly-once log file on HyDFS contains:
-
-1. CHECKPOINT ENTRIES (task-<id>.log):
-   - JSON records with checkpoint_id, task_id, processed_ids array
-   - Written periodically when barrier checkpoints pass through
-   - Contains the complete set of processed tuple IDs at checkpoint time
-
-2. PROCESSED ENTRIES (log-<id>):  
-   - Simple "PROCESSED <tuple_id>" lines
-   - Appended to HyDFS as tuples are processed
-   - Used on task restart to rebuild the processedIDs set
-
-On restart:
-- Task reads log-<id> from HyDFS (replayLog function)
-- Populates processedIDs map with previously seen tuple IDs
-- When duplicate tuple arrives, it's found in processedIDs → rejected
-
-This is how HyDFS provides exactly-once: durable storage of processed
-tuple IDs that survives task failures.
-EXPLANATION
-
 echo ""
 echo "✓ Test 4 inspection complete!"

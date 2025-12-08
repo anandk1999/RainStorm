@@ -911,8 +911,8 @@ func (m *Master) GetTaskList() []TaskInfo {
 	return taskList
 }
 
-// UpdateTaskStatus updates the VM and PID for a task
-func (m *Master) UpdateTaskStatus(taskID, vm string, pid int) {
+// UpdateTaskStatus updates the VM, PID, and LogFile for a task
+func (m *Master) UpdateTaskStatus(taskID, vm string, pid int, logFile string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -921,11 +921,12 @@ func (m *Master) UpdateTaskStatus(taskID, vm string, pid int) {
 			if task.ID == taskID {
 				task.VM = vm
 				task.PID = pid
-				log.Printf("[Master] Updated task %s status: VM=%s, PID=%d", taskID, vm, pid)
+				task.LogFile = logFile
+				log.Printf("[Master] Task started: ID=%s VM=%s PID=%d OpExe=%s LogFile=%s", taskID, vm, pid, task.Executable, logFile)
 
 				// Log task start for demo (includes VM, PID, operator, log file)
 				if m.leaderLogger != nil {
-					m.leaderLogger.LogTaskStart(taskID, vm, task.Executable, pid, task.LogFile)
+					m.leaderLogger.LogTaskStart(taskID, vm, task.Executable, pid, logFile)
 				}
 				return
 			}

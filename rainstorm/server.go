@@ -249,7 +249,7 @@ func (s *Server) HandleStopTask(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "Stop signal sent to task %s\n", taskID)
 }
 
-// HandleUpdateTaskStatus updates the status of a task (VM, PID)
+// HandleUpdateTaskStatus updates the status of a task (VM, PID, LogFile)
 func (s *Server) HandleUpdateTaskStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -259,6 +259,7 @@ func (s *Server) HandleUpdateTaskStatus(w http.ResponseWriter, r *http.Request) 
 	taskID := r.URL.Query().Get("task_id")
 	vm := r.URL.Query().Get("vm")
 	pidStr := r.URL.Query().Get("pid")
+	logFile := r.URL.Query().Get("log_file")
 
 	if taskID == "" || vm == "" || pidStr == "" {
 		http.Error(w, "Missing parameters", http.StatusBadRequest)
@@ -271,7 +272,7 @@ func (s *Server) HandleUpdateTaskStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	s.Master.UpdateTaskStatus(taskID, vm, pid)
+	s.Master.UpdateTaskStatus(taskID, vm, pid, logFile)
 	w.WriteHeader(http.StatusOK)
 }
 

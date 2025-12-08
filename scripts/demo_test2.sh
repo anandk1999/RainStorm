@@ -96,8 +96,8 @@ else
 fi
 
 # Wait for job to complete with recovery
-echo "[6] Waiting for job to complete with recovery (60 seconds)..."
-sleep 60
+echo "[6] Waiting for job to complete with recovery (30 seconds)..."
+sleep 35
 
 # Download result
 echo "[7] Downloading results from HyDFS..."
