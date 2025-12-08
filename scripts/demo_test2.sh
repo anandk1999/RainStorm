@@ -137,7 +137,19 @@ echo "Check rainstorm_logs/ for task restart logs"
 echo ""
 echo "[10] Downloading metrics..."
 METRICS_FILE="rainstorm_metrics_${JOB_ID}.json"
-if ssh saik2@$INTRODUCER "[ -f mp4-g02/$METRICS_FILE ]"; then
+
+# Retry loop for metrics file (wait up to 10 seconds)
+FOUND=0
+for i in {1..10}; do
+    if ssh saik2@$INTRODUCER "[ -f mp4-g02/$METRICS_FILE ]"; then
+        FOUND=1
+        break
+    fi
+    echo "Waiting for metrics file... ($i/10)"
+    sleep 1
+done
+
+if [ $FOUND -eq 1 ]; then
     scp saik2@$INTRODUCER:mp4-g02/$METRICS_FILE rainstorm_metrics_2.json
     if [ $? -eq 0 ]; then
         echo "✓ Metrics downloaded to rainstorm_metrics_2.json"
@@ -153,5 +165,5 @@ if ssh saik2@$INTRODUCER "[ -f mp4-g02/$METRICS_FILE ]"; then
         echo "WARNING: Failed to download metrics file"
     fi
 else
-    echo "WARNING: Metrics file $METRICS_FILE not found on leader"
+    echo "WARNING: Metrics file $METRICS_FILE not found on leader after 10 seconds"
 fi
