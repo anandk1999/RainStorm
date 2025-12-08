@@ -100,30 +100,6 @@ echo "   Expected: Filtered rows with only 3 fields (columns 1-3)"
 echo "[8] Checking autoscaling activity in leader logs..."
 ssh saik2@$INTRODUCER "cd mp4-g02 && grep 'AUTOSCALE' \$(ls -t rainstorm_logs/leader_*.log 2>/dev/null | head -1) 2>/dev/null | tail -10" || echo "No leader log found or no autoscale events"
 
-# Download metrics
-echo ""
-echo "[9] Downloading metrics..."
-# Find the metrics file (it has a timestamp in the name)
-METRICS_FILE=$(ssh saik2@$INTRODUCER "ls mp4-g02/rainstorm_metrics_*.json | head -n 1")
-if [ -n "$METRICS_FILE" ]; then
-    scp saik2@$INTRODUCER:$METRICS_FILE rainstorm_metrics_3.json
-    if [ $? -eq 0 ]; then
-        echo "✓ Metrics downloaded to rainstorm_metrics_3.json"
-        echo ""
-        echo "[10] Performance Metrics:"
-        echo "----------------------------------------"
-        cat rainstorm_metrics_3.json
-        echo "----------------------------------------"
-        
-        # Cleanup remote metrics file to avoid confusion in next run
-        ssh saik2@$INTRODUCER "rm $METRICS_FILE"
-    else
-        echo "WARNING: Failed to download metrics file"
-    fi
-else
-    echo "WARNING: No metrics file found on leader"
-fi
-
 echo ""
 echo "✓ Test 3 completed successfully!"
 echo "Check output3_result.txt for detailed results"
