@@ -1,0 +1,12 @@
+{
+    "job_id": "spark-filter-count-1765087662",
+    "start_time": "2025-12-07T00:06:05.295870",
+    "end_time": "2025-12-07T00:07:35.670529",
+    "total_processing_time_ms": 80995,
+    "total_tuples_emitted": 9000,
+    "total_tuples_processed": 9000,
+    "throughput_tuples_per_sec": 111.11666860236913,
+    "input_rate": 111.11666860236913,
+    "num_tasks": 10,
+    "num_stages": 2
+}

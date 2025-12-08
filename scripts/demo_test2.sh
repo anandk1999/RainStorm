@@ -27,6 +27,7 @@ DATASET="dataset1.csv"
 
 # Upload dataset to HyDFS
 echo "[1] Uploading dataset1.csv to HyDFS..."
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd delete $DATASET"
 ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd create $DATASET $DATASET"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to upload dataset1.csv"
@@ -36,12 +37,15 @@ echo "✓ Dataset uploaded"
 
 # Create job configuration
 echo "[2] Creating Filter & Count job..."
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output2.txt 1 0 100 5 10"
-if [ $? -ne 0 ]; then
-    echo "ERROR: Failed to start RainStorm job"
+JOB_OUTPUT=$(ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output2.txt 1 0 100 5 10")
+echo "$JOB_OUTPUT"
+# Extract job ID from output (format: "Job job-XXXXX-XXXX submitted successfully")
+JOB_ID=$(echo "$JOB_OUTPUT" | grep -oE 'job-[0-9]+-[0-9]+')
+if [ -z "$JOB_ID" ]; then
+    echo "ERROR: Failed to extract job ID from output"
     exit 1
 fi
-echo "✓ Job started"
+echo "✓ Job started (ID: $JOB_ID)"
 
 # Wait before injecting failure
 echo "[3] Waiting $DELAY seconds before injecting failure..."

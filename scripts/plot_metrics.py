@@ -4,7 +4,6 @@ import matplotlib.pyplot as plt
 import sys
 import os
 import numpy as np
-import glob
 
 def load_metrics(filepath):
     """Load metrics from a JSON file."""
@@ -40,60 +39,71 @@ def get_average_metrics(system, exp_name, runs=3):
     
     return avg_throughput, std_throughput, avg_time, std_time
 
-def plot_comparison(exp_name, title, output_file):
-    """Generate comparison plots for a single experiment."""
-    rs_tp, rs_tp_std, rs_time, rs_time_std = get_average_metrics("RainStorm", exp_name)
-    spark_tp, spark_tp_std, spark_time, spark_time_std = get_average_metrics("Spark", exp_name)
-
-    if rs_tp == 0 and spark_tp == 0:
-        print(f"Skipping plot for {exp_name} due to missing data.")
-        return
-
-    labels = ['RainStorm', 'Spark Streaming']
-    throughput = [rs_tp, spark_tp]
-    throughput_err = [rs_tp_std, spark_tp_std]
-    processing_time = [rs_time, spark_time]
-    time_err = [rs_time_std, spark_time_std]
+def plot_consolidated_metric(metric_type, experiments, output_file):
+    """Generate a single consolidated plot for a specific metric across all experiments."""
+    
+    # Data collection
+    labels = [exp_label for _, exp_label in experiments]
+    rs_means = []
+    rs_stds = []
+    spark_means = []
+    spark_stds = []
+    
+    for exp_code, _ in experiments:
+        rs_tp, rs_tp_std, rs_time, rs_time_std = get_average_metrics("RainStorm", exp_code)
+        spark_tp, spark_tp_std, spark_time, spark_time_std = get_average_metrics("Spark", exp_code)
+        
+        if metric_type == "throughput":
+            rs_means.append(rs_tp)
+            rs_stds.append(rs_tp_std)
+            spark_means.append(spark_tp)
+            spark_stds.append(spark_tp_std)
+            ylabel = 'Throughput (tuples/sec)'
+            title = 'Throughput Comparison (RainStorm vs Spark)'
+        else:
+            rs_means.append(rs_time)
+            rs_stds.append(rs_time_std)
+            spark_means.append(spark_time)
+            spark_stds.append(spark_time_std)
+            ylabel = 'Processing Time (seconds)'
+            title = 'Processing Time Comparison (RainStorm vs Spark)'
 
     x = np.arange(len(labels))
     width = 0.35
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    fig, ax = plt.subplots(figsize=(12, 6))
+    
+    rects1 = ax.bar(x - width/2, rs_means, width, yerr=rs_stds, label='RainStorm', capsize=5, color='#1f77b4')
+    rects2 = ax.bar(x + width/2, spark_means, width, yerr=spark_stds, label='Spark Streaming', capsize=5, color='#ff7f0e')
 
-    # Plot Throughput
-    rects1 = ax1.bar(x, throughput, width, yerr=throughput_err, capsize=5, color=['#1f77b4', '#ff7f0e'])
-    ax1.set_ylabel('Throughput (tuples/sec)')
-    ax1.set_title(f'{title}\nThroughput (Avg of 3 runs)')
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(labels)
-    ax1.bar_label(rects1, padding=3, fmt='%.1f')
+    ax.set_ylabel(ylabel)
+    ax.set_title(title)
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels)
+    ax.legend()
 
-    # Plot Processing Time
-    rects2 = ax2.bar(x, processing_time, width, yerr=time_err, capsize=5, color=['#1f77b4', '#ff7f0e'])
-    ax2.set_ylabel('Processing Time (seconds)')
-    ax2.set_title(f'{title}\nTotal Duration (Avg of 3 runs)')
-    ax2.set_xticks(x)
-    ax2.set_xticklabels(labels)
-    ax2.bar_label(rects2, padding=3, fmt='%.1f')
+    ax.bar_label(rects1, padding=3, fmt='%.1f')
+    ax.bar_label(rects2, padding=3, fmt='%.1f')
 
     fig.tight_layout()
     plt.savefig(output_file)
     print(f"Generated plot: {output_file}")
 
 def main():
-    print("Generating performance comparison plots...")
+    print("Generating consolidated performance plots...")
     
-    # Experiment 1: Dataset1 + Filter&Count
-    plot_comparison("Exp1_FC_D1", "Exp 1: Dataset1 + Filter & Count", "benchmark_exp1.png")
+    experiments = [
+        ("Exp1_FC_D1", "Exp 1\n(FilterCount D1)"),
+        ("Exp2_FT_D1", "Exp 2\n(FilterTransform D1)"),
+        ("Exp3_FC_D2", "Exp 3\n(FilterCount D2)"),
+        ("Exp4_FT_D2", "Exp 4\n(FilterTransform D2)")
+    ]
 
-    # Experiment 2: Dataset1 + Filter&Transform
-    plot_comparison("Exp2_FT_D1", "Exp 2: Dataset1 + Filter & Transform", "benchmark_exp2.png")
+    # Plot 1: Throughput
+    plot_consolidated_metric("throughput", experiments, "benchmark_throughput_all.png")
 
-    # Experiment 3: Dataset2 + Filter&Count
-    plot_comparison("Exp3_FC_D2", "Exp 3: Dataset2 + Filter & Count", "benchmark_exp3.png")
-
-    # Experiment 4: Dataset2 + Filter&Transform
-    plot_comparison("Exp4_FT_D2", "Exp 4: Dataset2 + Filter & Transform", "benchmark_exp4.png")
+    # Plot 2: Processing Time
+    plot_consolidated_metric("processing_time", experiments, "benchmark_processing_time_all.png")
 
 if __name__ == "__main__":
     main()

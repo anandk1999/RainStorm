@@ -29,6 +29,7 @@ INTRODUCER="fa25-cs425-0201.cs.illinois.edu"
 DATASET="dataset2.csv"
 
 echo "[1] Uploading $DATASET to HyDFS..."
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd delete $DATASET"
 ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd create $DATASET $DATASET"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to upload $DATASET"

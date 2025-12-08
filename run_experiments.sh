@@ -80,4 +80,4 @@ echo "========================================================"
 
 # Generate plots
 echo "Generating plots..."
-python3 scripts/plot_metrics.py
+python3.12 scripts/plot_metrics.py

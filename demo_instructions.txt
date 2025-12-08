@@ -1,0 +1,230 @@
+MP4 Demo Instructions (On-campus/Chicago 4cr only, NOT Coursera)
+Updated 1 week ago by Aishwarya Ganesan and Nishant Sheikh
+(4cr students Oncampus/Chicago ONLY)
+
+MP4 spec FAQs: @770
+
+
+MP4 Demo Signup sheet and Submission Instructions: TBD 
+
+(some items will be due on Fri before the deadline).
+
+Dear students, 
+
+Please find MP4 demo Instructions below. Please read carefully. Students are responsible for following all instructions.
+
+
+We are pre-releasing it much earlier than usual so you can prepare for your demo.
+
+Please practice your demo so that you can finish it in 15 minutes (you have a 20 minute demo slot).
+
+
+At the demo: Please show up 10 minutes early to your demo but wait outside the room, set up your VMs. You can go into your room at your allotted time's start. You are responsible for arriving on time and finishing before your slot is over. 
+
+
+Instructions for the Demo (On-campus students):
+The demo is worth 60% of the MP grade (Report is 30% and Code Readability is 10%). You will be asked to run a few test cases, explain your design, walk the TA through your code, and briefly explain how you split the work.
+
+The demo is 20 minutes for each group and the signup slot end time is the hard ending time. Come at least 5 minutes before and set up your demo to start on time. If you are late, you will have less demo time. Demos will start and finish on time. It is the group’s responsibility to finish all tests in the demo before your ending time. (Signup sheet will be posted soon on Piazza. Please be patient.).
+
+Please bring your own laptop(s) to the demo. (If one teammate is MCS-Chicago, please let them join the TA’s Zoom (same link as office hours) prior to the demo. On-campus students MUST attend in person, even if their partner is in Chicago.)
+
+You should practice your demo multiple times beforehand and time yourself to ensure it finishes within 15 minutes (you will have 20 minutes for the full demo).  We recommend you do multiple pre-demo runs to time yourselves.  Here are some targets:  
+
+Test 1: 2-3 min
+
+Test 2: 2-3 min
+
+Test 3: 4-5 min
+
+Your system should work with all 10 VMs.  
+
+Before you come in, set up RainStorm on 10 VMs, ready to start Test 1.
+
+The demo will use two datasets, as described below.  Make sure the datasets are available on all your VMs prior to your demo!
+
+Download datasets (D1 and D2) from the following links:
+
+D1: https://courses.grainger.illinois.edu/cs425/fa2025/MP4-data/dataset1.csv
+
+D2: https://courses.grainger.illinois.edu/cs425/fa2025/MP4-data/dataset2.csv
+
+The datasets are in CSV format.
+
+Have the datasets locally available on all VMs.
+
+(Attribution statement: the MP4 demo datasets are derived from the Roadway Sign Assets dataset, from the City of Austin, Transportation and Public Works Department.  Retrieved Nov 20, 2025 via the Texas Open Data Portal.)
+
+Rainstorm will be invoked as follows:
+
+RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> … <opNstages_exe> <opNstages_args> <hydfs_src_directory> <hydfs_dest_filename> <exactly_once> <autoscale_enabled> <INPUT_RATE> <LW> <HW>
+
+For all tests, we will use Ntasks_per_stage = 3.
+
+Hydfs_src_directory will be the filename of the dataset file on HyDFS. Have it already loaded in HyDFS. Alternatively, you can have the file on the local file system on all VMs, and have the source read from the local FS.
+
+Implement the following commands for the demo:
+
+list_tasks: query the leader process for task details. For each task process, output its VM, PID, op_exe, and local log file.
+
+kill_task: given a task’s VM and PID, abruptly kill the task process.  Send a kill -9 or similar - not a graceful shutdown.
+
+We require you to implement some logging functionality for the demo. Logs should be written to a local file, and all log entries should be timestamped.
+
+Each invocation of RainStorm or RainStorm task should use a new log file.  Do not discard or overwrite local log files in between tests.
+
+At the leader process, log the following events (as per the MP4 spec):
+
+Start and end of the entire run
+
+Start and end of each task
+
+Restart of a task after a task failure
+
+Any autoscale-triggered start or stop of a task. 
+
+Additionally,
+
+When logging task start/restart events, include the task’s VM, PID, op_exe, and the local log filename in the leader's log entry.
+
+Every second, log the tuples/sec processing rate at each task.
+
+When an autoscaling event happens, log whether it’s an upscaling or downscaling event, and the measured tuples/second.
+
+At the task processes,  log the following events (as per the MP4 spec):
+
+Starts and restarts of a task
+
+Additionally, log:
+
+Each task’s output tuples.
+
+For exactly once, log any rejected duplicate tuples distinctly (so we can grep for them in the local log file). 
+
+While testing your system, you should create your own test cases & applications to validate the behavior of your RainStorm implementation.  Your tests should cover autoscaling, exactly-once, and any other important aspects of RainStorm. These tests are for your benefit; we will not ask to see them. 
+
+To help you get started, here is a pre-test (not for demo & not graded):
+
+Application 0: Pre-test application
+
+Stage 1 (Filter or Transform): Identity operator; when receiving an input tuple, output it without modification.
+
+Test 0 (Basic RainStorm functionality) [0%]:
+
+Run Application 0 on Dataset 1:
+
+Exactly-once enabled
+
+INPUT_RATE = 100 tuples/sec.
+
+While running, verify that RainStorm is able to exhaust tuples at the input rate.
+
+Verify that your RainStorm output contains the same data as the original dataset (the order of lines may be different).
+
+Note: Application 0 has a single operator that performs no processing work, so your RainStorm implementation must handle this input rate at the bare minimum.  Ensure your implementation can meet this baseline so that you can finish the demo in time!
+
+Before the demo, write the following RainStorm applications as specified: Note: Some parameters will be given to you at demo time.  You may provide these parameters to your operators via opX_args.
+
+Application 1: Filter & Count
+
+Stage 1 (Filter): Accept all lines that contain pattern A. (pattern A will be provided during the demo.) You need to perform case-sensitive string matching.
+
+Stage 2 (AggregateByKey): Group by the Nth column in the dataset and count the number of lines in each group. 
+
+N will be provided during the demo 
+
+You should treat missing data as an empty string - a key of its own.  Treat the single space (' ') as a separate key.
+
+Note that the system should correctly partition outputs from stage1 to stage2 so that stage2 can compute per-key counts correctly. 
+Application 2: Filter & Transform
+
+Stage 1 (Filter): Accept all lines that contain pattern B. (pattern B will be provided during the demo.) You need to perform case-sensitive string matching.
+
+Stage 2 (Transform): Output fields 1-3 of the line (i.e., the first three fields), where fields are separated by commas. 
+
+Also, script the tests below beforehand. Specifically, create a script for each test case to invoke Rainstorm with the correct parameters. Keep parameters like patterns configurable/editable in the scripts. This will help you get through the demo faster. So, please don’t skip this step. 
+
+During the demo, we will ask you to perform several tests, listed below.  We recommend that you script these tests to help finish on time:
+
+Test 1 (Correctness and Performance of RainStorm without failures) [20%]: 
+
+Run Application 1 on Dataset 1.
+Exactly-once enabled
+
+INPUT_RATE = 100 tuples/sec
+
+Check1: The outputs should be continuously written to the output file on HyDFS. We will check for continuous output by 
+
+monitoring the tasks’ local log files.
+
+output file’s contents on HyDFS.
+
+Check2 - Correctness: TAs will ask you to show the output file from HyDFS, the line count, and the grep for the occurrence of one/more keywords in the results. 
+
+Check3 - Performance: time to process the entire dataset is within 30 ± error seconds.
+
+Test 2 (Exactly-once under failures) [10%]: 
+
+Run Application 1 on Dataset 1.
+
+Exactly-once enabled
+
+INPUT_RATE = 100 tuples/sec
+
+After around 10 seconds, kill a RainStorm task process while the application is in the middle of streaming outputs. TA will pick the task. The Source task and stateful tasks will not be killed.
+
+Don’t run at more than 100 tuples/sec; else, it will be challenging to perform this test.
+
+RainStorm should restart the failed task, which should resume its work in that stage.
+
+TAs will check that:
+
+Results of the failure-free run and the failure run should be the same. We will use diff.
+
+There are no duplicates in the output. We will use sort|uniq -c to verify this.
+
+Test 3 (autoscaling under no failures) [15%]:  
+
+Run Application 2 on Dataset 2.
+
+Autoscaling enabled 
+
+TA will provide INPUT_RATE, LW, and HW during demo
+
+Autoscaling decisions should be made within a maximum of 5 seconds from when a tuple rate threshold is breached.
+
+Changes in the pattern frequency will result in a higher data rate than your HW or lower data rate than your LW.  
+
+TAs will check for adjustments in the task count for stage 2.  
+
+Test 4 (Log files on HyDFS) [10%]:
+
+For one task in Application 1, show the contents of the exactly-once-related log file on HyDFS (not the task’s local log). TA will ask about the content of the logs (5-10 lines), and each group member should be prepared to explain. (TA will ask each group member one question, and the TA will select which team member answers which question.)
+
+Some questions we may ask: 
+
+How does the system keep track of the records it has processed so far?
+
+How is underlying HyDFS used to discard duplicates?
+
+Test 5 (Quick Code Run-Through) [5%]: 
+
+The TAs will ask you to walk through a portion of your design in detail.  Please prepare to justify your design choices and explain your code.  
+
+We will check that you have not hardcoded the transformations but have, in fact, implemented MP4 as a generic system.
+
+If we find you have hardcoded your system, or generated code you cannot explain, you may lose more than the 5 points allotted to Test 5.  
+
+Both group members must be present in-person for the demo (MCS-Chicago and Chicago City Scholars students can Zoom in via the corresponding TAs' OH Zoom link @12.  You will know your TA assignment by the Sunday before demos: Dec 7, 2025). We make no exceptions for interviews. (if a team member cannot make it, they should have asked instructors' permission well before, and the other team member must Zoom them in for the demo.)
+
+Describe to the TAs how you split work during the MP4 design & implementation. Don’t take too long: just 10 seconds or so to describe.
+
+Your git submission (by 11.59 pm on Sunday Dec 8th) must contain (1) your report, (2) your LLM conversations, and (3) a README file with clear instructions on how to run your code. The TAs might re-run your code on multiple VMs and perform the above tests. We will post a link to submit your code soon on Piazza (please be patient).
+
+When submitting on Gradescope, please remember to TAG your MP4 demo report pages. Also please submit only in the MP4 assignment, and NOT a wrong assignment!
+
+The group's code must be its own (apart from code you borrow from Beej's guide and LLMs). Please do not copy each others' code, or code from other online sources -- we check via MOSS.
+
+Good luck with the demos!
+
+-Aishwarya, Ram, Indy, and CS425 TAs.

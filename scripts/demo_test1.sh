@@ -25,6 +25,7 @@ DATASET="dataset1.csv"
 
 # Upload dataset to HyDFS
 echo "[1] Uploading dataset1.csv to HyDFS..."
+ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd delete $DATASET"
 ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd create $DATASET $DATASET"
 if [ $? -ne 0 ]; then
     echo "ERROR: Failed to upload dataset1.csv"
@@ -37,12 +38,16 @@ echo "[2] Creating Filter & Count job..."
 # Stage 1: Filter by pattern
 # Stage 2: Aggregate by column N (count)
 # Format: RainStorm <Nstages> <Ntasks_per_stage> <op1_exe> <op1_args> ... <src> <dest> <exactly_once> <autoscale> <INPUT_RATE> <LW> <HW>
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output1.txt 1 0 100 5 10"
-if [ $? -ne 0 ]; then
-    echo "ERROR: Failed to start RainStorm job"
+JOB_OUTPUT=$(ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output1.txt 1 0 100 5 10")
+echo "$JOB_OUTPUT"
+# Extract job ID from output (format: "Job job-XXXXX-XXXX submitted successfully")
+JOB_ID=$(echo "$JOB_OUTPUT" | grep -oE 'job-[0-9]+-[0-9]+')
+if [ -z "$JOB_ID" ]; then
+    echo "ERROR: Failed to extract job ID from output"
     exit 1
 fi
-echo "✓ Job started"
+echo "✓ Job started (ID: $JOB_ID)"
+
 
 # Stream output in real-time (check every 1 second for 60 seconds)
 echo "[3] Streaming output in real-time (60 seconds)..."
@@ -113,9 +118,10 @@ echo "Check output1_final.txt for detailed results"
 # Download metrics
 echo ""
 echo "[7] Downloading metrics..."
-# Find the metrics file (it has a timestamp in the name)
-METRICS_FILE=$(ssh saik2@$INTRODUCER "ls mp4-g02/rainstorm_metrics_*.json | head -n 1")
-if [ -n "$METRICS_FILE" ]; then
+# Use the captured job ID to get the correct metrics file
+METRICS_FILE="mp4-g02/rainstorm_metrics_${JOB_ID}.json"
+echo "Looking for metrics file: $METRICS_FILE"
+if ssh saik2@$INTRODUCER "test -f $METRICS_FILE"; then
     scp saik2@$INTRODUCER:$METRICS_FILE rainstorm_metrics_1.json
     if [ $? -eq 0 ]; then
         echo "✓ Metrics downloaded to rainstorm_metrics_1.json"
@@ -131,8 +137,11 @@ if [ -n "$METRICS_FILE" ]; then
         echo "WARNING: Failed to download metrics file"
     fi
 else
-    echo "WARNING: No metrics file found on leader"
+    echo "WARNING: Metrics file not found for job $JOB_ID"
+    echo "Checking for any available metrics files..."
+    ssh saik2@$INTRODUCER "ls -la mp4-g02/rainstorm_metrics_*.json 2>/dev/null || echo 'None found'"
 fi
+
 
 echo ""
 echo "========================================="

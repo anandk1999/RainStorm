@@ -1,0 +1,12 @@
+{
+  "job_id": "job-1765087673-0133",
+  "start_time": "2025-12-07T00:07:55.153-06:00",
+  "end_time": "2025-12-07T00:09:25.145-06:00",
+  "total_processing_time_ms": 89992,
+  "total_tuples_emitted": 9000,
+  "total_tuples_processed": 9000,
+  "throughput_tuples_per_sec": 100.00888967908259,
+  "input_rate": 100,
+  "num_tasks": 10,
+  "num_stages": 2
+}
