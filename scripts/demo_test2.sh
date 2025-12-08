@@ -37,12 +37,13 @@ echo "✓ Dataset uploaded"
 
 # Create job configuration
 echo "[2] Creating Filter & Count job..."
-JOB_OUTPUT=$(ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output2.txt 1 0 100 5 10")
+JOB_CMD="cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN,key_column=$COLUMN\" aggregate_by_key \"column=$COLUMN\" dataset1.csv output2.txt 1 0 100 5 10"
+JOB_OUTPUT=$(ssh saik2@$INTRODUCER "$JOB_CMD")
 echo "$JOB_OUTPUT"
-# Extract job ID from output (format: "Job job-XXXXX-XXXX submitted successfully")
-JOB_ID=$(echo "$JOB_OUTPUT" | grep -oE 'job-[0-9]+-[0-9]+')
+
+JOB_ID=$(echo "$JOB_OUTPUT" | grep -o "job-[0-9]*-[0-9]*")
 if [ -z "$JOB_ID" ]; then
-    echo "ERROR: Failed to extract job ID from output"
+    echo "ERROR: Failed to start RainStorm job"
     exit 1
 fi
 echo "✓ Job started (ID: $JOB_ID)"
@@ -131,3 +132,26 @@ echo ""
 echo "✓ Test 2 completed successfully!"
 echo "Check output2_final.txt for detailed results"
 echo "Check rainstorm_logs/ for task restart logs"
+
+# Download metrics
+echo ""
+echo "[10] Downloading metrics..."
+METRICS_FILE="rainstorm_metrics_${JOB_ID}.json"
+if ssh saik2@$INTRODUCER "[ -f mp4-g02/$METRICS_FILE ]"; then
+    scp saik2@$INTRODUCER:mp4-g02/$METRICS_FILE rainstorm_metrics_2.json
+    if [ $? -eq 0 ]; then
+        echo "✓ Metrics downloaded to rainstorm_metrics_2.json"
+        echo ""
+        echo "[11] Performance Metrics:"
+        echo "----------------------------------------"
+        cat rainstorm_metrics_2.json
+        echo "----------------------------------------"
+        
+        # Cleanup remote metrics file
+        ssh saik2@$INTRODUCER "rm mp4-g02/$METRICS_FILE"
+    else
+        echo "WARNING: Failed to download metrics file"
+    fi
+else
+    echo "WARNING: Metrics file $METRICS_FILE not found on leader"
+fi

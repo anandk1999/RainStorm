@@ -46,13 +46,16 @@ ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd delete output3.txt" || true
 # Stage 1: filter by pattern, Stage 2: transform (extract fields 1-3)
 # Command format matches demo_test2 (rainstorm localhost:18080 ...)
 echo "[2] Creating Filter & Transform job with autoscaling..."
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 \
-    filter \"pattern=$PATTERN\" transform_fields \"1,2,3\" $DATASET output3.txt 1 1 $INPUT_RATE $LOW_WATERMARK $HIGH_WATERMARK"
-if [ $? -ne 0 ]; then
+JOB_CMD="cd mp4-g02 && ./mp4-node -cmd rainstorm localhost:18080 2 3 filter \"pattern=$PATTERN\" transform_fields \"1,2,3\" $DATASET output3.txt 1 1 $INPUT_RATE $LOW_WATERMARK $HIGH_WATERMARK"
+JOB_OUTPUT=$(ssh saik2@$INTRODUCER "$JOB_CMD")
+echo "$JOB_OUTPUT"
+
+JOB_ID=$(echo "$JOB_OUTPUT" | grep -o "job-[0-9]*-[0-9]*")
+if [ -z "$JOB_ID" ]; then
     echo "ERROR: Failed to start RainStorm job"
     exit 1
 fi
-echo "✓ Job started with autoscaling enabled"
+echo "✓ Job started with autoscaling enabled (ID: $JOB_ID)"
 
 # Monitor autoscaling behavior (every 5 seconds for 60 seconds)
 echo "[3] Monitoring autoscaling (every 5 seconds for 60 seconds)..."
@@ -103,10 +106,9 @@ ssh saik2@$INTRODUCER "cd mp4-g02 && grep 'AUTOSCALE' \$(ls -t rainstorm_logs/le
 # Download metrics
 echo ""
 echo "[9] Downloading metrics..."
-# Find the metrics file (it has a timestamp in the name)
-METRICS_FILE=$(ssh saik2@$INTRODUCER "ls mp4-g02/rainstorm_metrics_*.json | head -n 1")
-if [ -n "$METRICS_FILE" ]; then
-    scp saik2@$INTRODUCER:$METRICS_FILE rainstorm_metrics_3.json
+METRICS_FILE="rainstorm_metrics_${JOB_ID}.json"
+if ssh saik2@$INTRODUCER "[ -f mp4-g02/$METRICS_FILE ]"; then
+    scp saik2@$INTRODUCER:mp4-g02/$METRICS_FILE rainstorm_metrics_3.json
     if [ $? -eq 0 ]; then
         echo "✓ Metrics downloaded to rainstorm_metrics_3.json"
         echo ""
@@ -115,13 +117,13 @@ if [ -n "$METRICS_FILE" ]; then
         cat rainstorm_metrics_3.json
         echo "----------------------------------------"
         
-        # Cleanup remote metrics file to avoid confusion in next run
-        ssh saik2@$INTRODUCER "rm $METRICS_FILE"
+        # Cleanup remote metrics file
+        ssh saik2@$INTRODUCER "rm mp4-g02/$METRICS_FILE"
     else
         echo "WARNING: Failed to download metrics file"
     fi
 else
-    echo "WARNING: No metrics file found on leader"
+    echo "WARNING: Metrics file $METRICS_FILE not found on leader"
 fi
 
 echo ""
