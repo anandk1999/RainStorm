@@ -104,13 +104,13 @@ echo "[6] Waiting for job to complete with recovery (60 seconds)..."
 sleep 60
 
 # Download result
-echo "[7] Downloading results from HyDFS..."
-ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output2.txt output2_result.txt"
-if [ $? -ne 0 ]; then
-    echo "ERROR: Failed to download results"
+echo "[7] Downloading results from HyDFS..." # Download and read file in one go to reduce latency
+OUTPUT=$(ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output2.txt /tmp/output2_check.txt >/dev/null 2>&1 && cat /tmp/output2_check.txt" || echo "")
+if [ -z "$OUTPUT" ]; then
+    echo "ERROR: Failed to download results or results are empty"
     exit 1
 fi
-scp saik2@$INTRODUCER:mp4-g02/output2_result.txt .
+echo "$OUTPUT" > output2_result.txt
 echo "✓ Results downloaded to output2_result.txt"
 
 # Display results (aggregated)

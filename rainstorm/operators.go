@@ -328,7 +328,7 @@ func AggregateByKeyOperator(input *Tuple, emit func(*Tuple), config map[string]s
 	if aggregateTimer != nil {
 		aggregateTimer.Stop()
 	}
-	aggregateTimer = time.AfterFunc(500*time.Millisecond, func() {
+	aggregateTimer = time.AfterFunc(100*time.Millisecond, func() {
 		log.Printf("[Operator] aggregate: flushing after 3s timeout")
 		if err := FlushAggregateResults(aggregateOutput); err != nil {
 			log.Printf("[Operator] aggregate: flush error: %v", err)

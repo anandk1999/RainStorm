@@ -60,9 +60,8 @@ START_TIME=$(date +%s)
 DURATION=60
 
 while [ $(($(date +%s) - START_TIME)) -lt $DURATION ]; do
-    # Download file silently
-    ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output1.txt /tmp/output1_check.txt" &>/dev/null
-    OUTPUT=$(ssh saik2@$INTRODUCER "cat /tmp/output1_check.txt 2>/dev/null" || echo "")
+    # Download and read file in one go to reduce latency
+    OUTPUT=$(ssh saik2@$INTRODUCER "cd mp4-g02 && ./mp4-node -cmd get output1.txt /tmp/output1_check.txt >/dev/null 2>&1 && cat /tmp/output1_check.txt" || echo "")
     
     if [ -n "$OUTPUT" ]; then
         CURR_LINES=$(echo "$OUTPUT" | wc -l | tr -d ' ')
