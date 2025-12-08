@@ -263,9 +263,10 @@ var (
 	aggregateMu      sync.Mutex
 	aggregateState   = make(map[string]int)
 	flushedState     = make(map[string]int) // Track last flushed count for each key
+	aggregateTimerMu sync.Mutex
+	aggregateTimer   *time.Timer
 	aggregateOutput  string
-	aggregatePort    string    = "18080"
-	aggregateFlushMu sync.Once // Ensure we only start the flusher once
+	aggregatePort    string = "18080"
 )
 
 func AggregateByKeyOperator(input *Tuple, emit func(*Tuple), config map[string]string) {
@@ -321,20 +322,19 @@ func AggregateByKeyOperator(input *Tuple, emit func(*Tuple), config map[string]s
 		aggregatePort = port
 	}
 
-	// Start periodic flusher (once per process) - flushes every 1 second
-	aggregateFlushMu.Do(func() {
-		go func() {
-			ticker := time.NewTicker(1 * time.Second)
-			defer ticker.Stop()
-			for range ticker.C {
-				if aggregateOutput != "" {
-					if err := FlushAggregateResults(aggregateOutput); err != nil {
-						log.Printf("[Operator] aggregate: periodic flush error: %v", err)
-					}
-				}
-			}
-		}()
+	// Set up flush timer (3 seconds after last tuple for continuous output)
+	aggregateTimerMu.Lock()
+	// Reset timer
+	if aggregateTimer != nil {
+		aggregateTimer.Stop()
+	}
+	aggregateTimer = time.AfterFunc(3*time.Second, func() {
+		log.Printf("[Operator] aggregate: flushing after 3s timeout")
+		if err := FlushAggregateResults(aggregateOutput); err != nil {
+			log.Printf("[Operator] aggregate: flush error: %v", err)
+		}
 	})
+	aggregateTimerMu.Unlock()
 }
 
 // FlushAggregateResults writes aggregated counts to HyDFS
